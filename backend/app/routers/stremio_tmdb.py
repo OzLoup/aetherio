@@ -5,9 +5,9 @@ country). Public and read-only: only TMDB metadata, no user data.
 """
 
 import re
-from urllib.parse import parse_qsl, unquote
+from urllib.parse import parse_qsl
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app import tmdb
@@ -76,6 +76,24 @@ async def similar(type_: str, imdb_id: str, lang: str = "es-419"):
     return JSONResponse({"metas": metas}, headers=HEADERS)
 
 
+# Fixed list: the language is part of what's asked to (and cached from) TMDB.
+TEXT_LANGUAGES = {"es-MX", "es-ES", "en-US"}
+
+
+@router.get("/localized/{type_}/{imdb_id}.json")
+async def localized(type_: str, imdb_id: str, lang: str = "es-MX", episodes: bool = False):
+    """Description, genres and episode texts in the app's language, whichever
+    addon the details came from. Empty when there's nothing to offer."""
+    if not tmdb.enabled() or not IMDB_ID.match(imdb_id) or lang not in TEXT_LANGUAGES:
+        return JSONResponse({"texts": None}, headers=HEADERS)
+    try:
+        texts = await tmdb.localized(type_, imdb_id, lang, episodes)
+    except tmdb.TmdbError:
+        # A passing failure must not stick in caches.
+        return JSONResponse({"texts": None}, headers={**HEADERS, "Cache-Control": "no-store"})
+    return JSONResponse({"texts": texts}, headers=HEADERS)
+
+
 @router.get("/{country}/manifest.json")
 async def manifest(country: str):
     name, language = _check(country)
@@ -109,7 +127,7 @@ async def _catalog(country: str, type_: str, catalog_id: str, extra: str = ""):
     _check(country)
     if len(extra) > EXTRA_MAX:
         raise HTTPException(400, "Parámetros demasiado largos")
-    extras = dict(parse_qsl(unquote(extra), keep_blank_values=False))
+    extras = dict(parse_qsl(extra, keep_blank_values=False))
     if "search" in extras:
         extras["search"] = extras["search"][:QUERY_MAX]
     try:
@@ -125,7 +143,12 @@ async def catalog(country: str, type_: str, catalog_id: str):
 
 
 @router.get("/{country}/catalog/{type_}/{catalog_id}/{extra}.json")
-async def catalog_extra(country: str, type_: str, catalog_id: str, extra: str):
+async def catalog_extra(country: str, type_: str, catalog_id: str, extra: str, request: Request):
+    # As sent, still encoded: in `extra` the "&" of "Action & Adventure" is
+    # already decoded and would split the genre in two.
+    raw = request.scope.get("raw_path")
+    if raw:
+        extra = raw.decode("ascii", "ignore").split("?")[0].rsplit("/", 1)[-1].removesuffix(".json")
     return await _catalog(country, type_, catalog_id, extra)
 
 

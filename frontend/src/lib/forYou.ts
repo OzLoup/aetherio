@@ -3,6 +3,7 @@
  * well a catalog title fits. Pure functions (the row in
  * components/catalog/ForYouRow.tsx fetches the data).
  */
+import { genreKeys } from "@/lib/genres";
 import type { MetaPreview } from "@/lib/stremio";
 
 export type Signal =
@@ -17,11 +18,13 @@ const WEIGHT = {
   saved: 0.7,
 } as const;
 
-export function genresOf(m: Pick<MetaPreview, "genres" | "genre">) {
-  return [...new Set([...(m.genres ?? []), ...(m.genre ?? [])])];
+export function genresOf(m: Pick<MetaPreview, "genres" | "genre" | "links">) {
+  const links = (m.links ?? []).filter((l) => l.category?.toLowerCase() === "genres").map((l) => l.name);
+  return [...new Set([...(m.genres ?? []), ...(m.genre ?? []), ...links])];
 }
 
-/** Genre → weight (positive = likes it). */
+/** Genre key (same in every language, see lib/genres.ts) → weight
+ * (positive = likes it). */
 export function buildTaste(signals: Signal[]) {
   const taste = new Map<string, number>();
   for (const s of signals) {
@@ -34,8 +37,9 @@ export function buildTaste(signals: Signal[]) {
             : WEIGHT.dislike
         : WEIGHT[s.kind];
     // A title with many genres says less about each one.
-    const share = w / Math.max(1, Math.sqrt(s.genres.length));
-    for (const g of s.genres) taste.set(g, (taste.get(g) ?? 0) + share);
+    const keys = genreKeys(s.genres);
+    const share = w / Math.max(1, Math.sqrt(keys.length));
+    for (const g of keys) taste.set(g, (taste.get(g) ?? 0) + share);
   }
   return taste;
 }
@@ -55,7 +59,7 @@ export function hasEnoughSignals(signals: Signal[]) {
 }
 
 export function fitScore(m: MetaPreview, taste: Map<string, number>) {
-  const genres = genresOf(m);
+  const genres = genreKeys(genresOf(m));
   if (!genres.length) return -Infinity;
   const fit = genres.reduce((sum, g) => sum + (taste.get(g) ?? 0), 0) / Math.sqrt(genres.length);
   const rating = Number(m.imdbRating) || 0;
@@ -70,7 +74,7 @@ export function rankForYou(candidates: MetaPreview[], taste: Map<string, number>
     .filter((m) => {
       if (exclude.has(m.id) || seen.has(m.id)) return false;
       seen.add(m.id);
-      return !genresOf(m).some((g) => (taste.get(g) ?? 0) < -1);
+      return !genreKeys(genresOf(m)).some((g) => (taste.get(g) ?? 0) < -1);
     })
     .map((m) => ({ m, score: fitScore(m, taste) }))
     .filter((x) => Number.isFinite(x.score))

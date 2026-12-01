@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildTaste, hasEnoughSignals, rankForYou, topGenres, type Signal } from "./forYou";
+import { genreKeys } from "./genres";
+import { buildTaste, genresOf, hasEnoughSignals, rankForYou, topGenres, type Signal } from "./forYou";
 
 const signals: Signal[] = [
   { kind: "rating", rating: 2, genres: ["Drama", "Romance"] },
@@ -13,8 +14,8 @@ const meta = (id: string, genre: string[], imdbRating = "7") => ({ id, type: "mo
 describe("Para ti", () => {
   it("learns favourite genres and dislikes", () => {
     const taste = buildTaste(signals);
-    expect(topGenres(taste)).toEqual(["Drama", "Romance", "Comedy"]);
-    expect(taste.get("Horror")).toBeLessThan(-1);
+    expect(topGenres(taste)).toEqual(["drama", "romance", "comedy"]);
+    expect(taste.get("horror")).toBeLessThan(-1);
     expect(hasEnoughSignals(signals)).toBe(true);
     expect(hasEnoughSignals(signals.slice(3))).toBe(false);
   });
@@ -33,5 +34,21 @@ describe("Para ti", () => {
       new Set(["seen"]),
     );
     expect(ranked.map((m) => m.id)).toEqual(["drama", "comedy"]);
+  });
+
+  it("matches genres across languages", () => {
+    expect(genreKeys(["Acción", "Ciencia ficción", "Suspense"])).toEqual(genreKeys(["Action", "Sci-Fi", "Thriller"]));
+    expect(genreKeys(["Action & Adventure", "War & Politics"])).toEqual(["action", "adventure", "war", "politics"]);
+    const taste = buildTaste([
+      { kind: "rating", rating: 2, genres: ["Crime"] },
+      { kind: "rating", rating: -1, genres: ["Horror"] },
+    ]);
+    const ranked = rankForYou([meta("b", ["Comedia"], "9"), meta("a", ["Crimen"])], taste, new Set());
+    expect(ranked[0].id).toBe("a");
+    expect(rankForYou([meta("t", ["Terror"])], buildTaste(signals), new Set())).toEqual([]);
+  });
+
+  it("reads genres sent as links", () => {
+    expect(genresOf({ links: [{ name: "Drama", category: "Genres", url: "" }] })).toEqual(["Drama"]);
   });
 });

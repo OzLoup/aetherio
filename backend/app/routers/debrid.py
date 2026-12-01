@@ -70,7 +70,7 @@ class AccountIn(BaseModel):
 def _account_out(info: dict, user: User) -> dict:
     return {
         "connected": True,
-        # "code": connected once with a code (renews itself); "key": pasted.
+        # "code": connected before with a code (still renews itself); "key": pasted.
         "method": "code" if debrid_auth.connected_with_code(user) else "key",
         "valid": True,
         "username": info.get("username"),
@@ -107,42 +107,6 @@ async def set_account(payload: AccountIn, user: User = Depends(get_current_user)
     db.commit()
     _list_cache.pop(user.id, None)
     return {**_account_out(info, user), "addons_updated": addons_service.apply_debrid_key(db, user, payload.key)}
-
-
-class PollIn(BaseModel):
-    device_code: str = Field(min_length=10, max_length=200, pattern=r"^[A-Za-z0-9]+$")
-
-
-@router.post("/connect")
-def connect_start(user: User = Depends(get_current_user)):
-    """Connect once with a code: the app shows `user_code` and the user
-    approves it at `verification_url`; then poll."""
-    _limit(user)
-    try:
-        return debrid_auth.start()
-    except debrid_auth.ConnectError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-
-@router.post("/connect/poll")
-async def connect_poll(payload: PollIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """{"connected": false} until approved; then the account, and the token
-    already set in Torrentio/Comet."""
-    try:
-        auth = await run_in_threadpool(debrid_auth.poll, payload.device_code)
-    except debrid_auth.ConnectError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    if auth is None:
-        return {"connected": False}
-    debrid_auth.save(db, user, auth)
-    _list_cache.pop(user.id, None)
-    updated = addons_service.apply_debrid_key(db, user, user.realdebrid_key)
-    try:
-        async with debrid.RealDebrid(user.realdebrid_key) as rd:
-            info = await rd.user()
-    except debrid.DebridError:
-        info = {}
-    return {**_account_out(info, user), "addons_updated": updated}
 
 
 @router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)

@@ -1,4 +1,4 @@
-import { Loader2, Lock, Mail } from "lucide-react";
+import { Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../components/BrandLogo";
@@ -14,6 +14,7 @@ export default function Login() {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const location = useLocation();
   const stateError = (location.state as { error?: string } | null)?.error;
   const [error, setError] = useState<string | null>(stateError ? t(stateError) : null);
@@ -68,12 +69,25 @@ export default function Login() {
                 <Lock className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   id="password"
-                  type="password"
-                  className="pl-8"
+                  type={showPassword ? "text" : "password"}
+                  // Edge draws its own eye: only ours.
+                  className="pl-8 pr-10 [&::-ms-reveal]:hidden"
+                  autoComplete="current-password"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? t("Ocultar contraseña") : t("Mostrar contraseña")}
+                  title={showPassword ? t("Ocultar contraseña") : t("Mostrar contraseña")}
+                  className="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4"
+                >
+                  {showPassword ? <EyeOff /> : <Eye />}
+                </button>
               </div>
             </div>
 

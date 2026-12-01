@@ -1,4 +1,4 @@
-import { AlertTriangle, Airplay, ArrowLeft, Cast, Check, Copy, Download, Gauge, Languages, ListVideo, Loader2, SkipForward, Maximize, Minimize, Play, RotateCw, Subtitles, VolumeX, Wifi, X } from "lucide-react";
+import { AlertTriangle, Airplay, ArrowLeft, Cast, Check, Copy, Download, Gauge, Languages, ListVideo, Loader2, SkipForward, Maximize, Minimize, PictureInPicture2, Play, RotateCw, Subtitles, VolumeX, Wifi, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useLeaveFlow } from "@/lib/backNav";
@@ -16,7 +16,7 @@ import { formatTime } from "@/lib/format";
 import { usePlayback } from "@/hooks/usePlayback";
 import { guessContentType, isMkv } from "@/lib/cast";
 import { mediaSupport } from "@/lib/browser";
-import { audioTrackLabel, embeddedSubtitleUrl, isTrackInLanguage, subtitleTrackLabel } from "@/lib/desktop";
+import { audioTrackLabel, desktop, embeddedSubtitleUrl, isTrackInLanguage, subtitleTrackLabel } from "@/lib/desktop";
 import { languageInfo, streamLangLabel, subtitleLabel } from "@/lib/languages";
 import { playerPath, streamsPath } from "@/lib/routes";
 import { isDebridStream, isDubbedFor, isMultiAudio, languageOptions, markShortClip, lighterOption, placeholderMax, qualityOptions, type AltStream, type AudioChoice } from "@/lib/streams";
@@ -57,9 +57,25 @@ function choiceLabel(lang: AudioChoice) {
   return lang === "original" ? t("Original (sin doblaje marcado)") : streamLangLabel(lang);
 }
 
+// Outside the component: changing language/quality remounts the player and
+// the window must stay floating.
+let pipOn = false;
+
+async function applyPip(on: boolean) {
+  pipOn = (await desktop?.setPip?.(on).catch(() => false)) ?? false;
+  return pipOn;
+}
+
 export default function Player() {
   const { type = "", id = "" } = useParams();
   const state = useLocation().state as PlayerState | null;
+  // Leaving the player brings the window back to its size.
+  useEffect(
+    () => () => {
+      if (pipOn) void applyPip(false);
+    },
+    [],
+  );
   if (!state?.stream?.url) {
     // Reloaded the page: the chosen stream isn't kept, pick it again.
     return <Navigate to={streamsPath(type, id, "")} replace />;
@@ -78,6 +94,7 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
   const videoRef = useRef<HTMLVideoElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const [pip, setPip] = useState(pipOn);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [loadingSubs, setLoadingSubs] = useState(true);
   const [fatal, setFatal] = useState<string | null>(null);
@@ -655,7 +672,19 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
 
+  const togglePip = useCallback(async () => {
+    if (!desktop?.setPip) return;
+    setMenu(null);
+    if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+    setPip(await applyPip(!pipOn));
+  }, []);
+
   const toggleFullscreen = useCallback(() => {
+    if (pipOn) {
+      // Floating: the full-screen gesture goes back to the normal window.
+      void applyPip(false).then(setPip);
+      return;
+    }
     const root = rootRef.current;
     const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
     if (document.fullscreenElement) {
@@ -725,6 +754,8 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
         seekByRef.current(-10);
       } else if (e.key === "f") {
         toggleFullscreen();
+      } else if (e.key === "p") {
+        void togglePip();
       } else if (e.key === "g" || e.key === "h") {
         // Like VLC: G = subtitles earlier, H = later.
         nudgeSyncRef.current(e.key === "g" ? -0.25 : 0.25);
@@ -734,7 +765,7 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, leave, poke, toggleFullscreen]);
+  }, [navigate, leave, poke, toggleFullscreen, togglePip]);
 
   function playShortAnyway() {
     allowShort.current = true;
@@ -883,7 +914,7 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
                 <span className="hidden text-sm sm:inline">{nextEp.code}</span>
               </BarButton>
             )}
-            {(alternatives.length > 0 || hlsLevels.length > 1) && (
+            {!pip && (alternatives.length > 0 || hlsLevels.length > 1) && (
               <BarButton
                 label={t("Calidad")}
                 active={menu === "quality"}
@@ -899,7 +930,7 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
                 </span>
               </BarButton>
             )}
-            {(langOptions.length > 1 || audioTracks.length > 1 || hlsAudioTracks.length > 1 || isMultiAudio(languages ?? []) || (desk.info?.audio.length ?? 0) > 1) && (
+            {!pip && (langOptions.length > 1 || audioTracks.length > 1 || hlsAudioTracks.length > 1 || isMultiAudio(languages ?? []) || (desk.info?.audio.length ?? 0) > 1) && (
               <BarButton
                 label={t("Idioma del audio")}
                 active={menu === "lang"}
@@ -919,7 +950,7 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
                 </span>
               </BarButton>
             )}
-            {loadingSubs ? (
+            {pip ? null : loadingSubs ? (
               <BarButton label={t("Buscando subtítulos…")} onClick={() => {}}>
                 <Loader2 className="animate-spin" />
               </BarButton>
@@ -933,7 +964,7 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
                 <span className="hidden text-sm sm:inline">{activeTrack >= 0 && tracks[activeTrack] ? tracks[activeTrack].label: t("No")}</span>
               </BarButton>
             ) : null}
-            <BarButton
+            {!pip && <BarButton
               label={t("Transmitir a la TV")}
               active={menu === "cast"}
               onClick={() => {
@@ -949,10 +980,15 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
               }}
             >
               {casting.kind === "airplay" ? <Airplay /> : <Cast />}
-            </BarButton>
-            <BarButton label={fullscreen ? t("Salir de pantalla completa") : t("Pantalla completa")} onClick={toggleFullscreen}>
+            </BarButton>}
+            {desktop?.setPip && (
+              <BarButton label={pip ? t("Salir de la ventana flotante") : t("Ventana flotante (P)")} active={pip} onClick={() => void togglePip()}>
+                <PictureInPicture2 />
+              </BarButton>
+            )}
+            {!pip && <BarButton label={fullscreen ? t("Salir de pantalla completa") : t("Pantalla completa")} onClick={toggleFullscreen}>
               {fullscreen ? <Minimize /> : <Maximize />}
-            </BarButton>
+            </BarButton>}
           </>
         }
       />

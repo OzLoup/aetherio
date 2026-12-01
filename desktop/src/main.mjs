@@ -1,11 +1,13 @@
-import { app, BrowserWindow, ipcMain, net, protocol, shell } from "electron";
+import { app, BrowserWindow, ipcMain, net, protocol, screen, shell } from "electron";
 import { appendFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ffprobe from "@ffprobe-installer/ffprobe";
 import ffmpegStatic from "ffmpeg-static";
 import { startCasting } from "./cast.mjs";
+import { keepFitting } from "./fit.mjs";
 import { startMediaServer } from "./media-server.mjs";
+import { createPip } from "./pip.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -44,6 +46,7 @@ let caster;
 /** What's being cast: replayed on seek when the Mac re-packages it. */
 let castSession = null;
 let mainWindow = null;
+let pip = null;
 let pendingAuth = null;
 
 // aetherio:// links come back from the system browser after Google login.
@@ -120,10 +123,14 @@ function createWindow() {
       nodeIntegration: false,
     },
   }));
+  const workArea = (w) => screen.getDisplayMatching(w.getBounds()).workArea;
+  pip = createPip(win, { workArea });
+  keepFitting(win, { workArea });
   win.on("closed", () => {
-    if (mainWindow === win) mainWindow = null;
+    if (mainWindow === win) mainWindow = pip = null;
   });
   win.webContents.on("did-finish-load", () => {
+    pip?.exit(); // reloaded: the page no longer knows it was floating
     if (pendingAuth) {
       win.webContents.send("desktop:auth", pendingAuth);
       pendingAuth = null;
@@ -161,6 +168,7 @@ app.whenReady().then(async () => {
   ipcMain.handle("desktop:open-local-network-settings", () =>
     shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork"),
   );
+  ipcMain.handle("desktop:pip", (_event, on) => pip?.set(on === true) ?? false);
   ipcMain.on("desktop:info", (event) => {
     event.returnValue = {
       mediaBase: media.base,

@@ -218,3 +218,56 @@ def test_suggest_mixes_movies_and_series(monkeypatch):
     metas = asyncio.run(tmdb.suggest("matrix", "es-419"))
     assert [(m["id"], m["type"]) for m in metas] == [("tt1", "movie"), ("tt3", "series")]
     assert asyncio.run(tmdb.suggest("m", "es-419")) == []
+
+
+def _fake_show(monkeypatch, calls):
+    async def fake_get(path, **params):
+        calls.append((path, params.get("language")))
+        if path.startswith("/find/"):
+            return {"tv_results": [{"id": 5}]}
+        if path == "/tv/5":
+            return {
+                "name": "Serie", "overview": "", "genres": [{"name": "Crimen"}], "seasons": [{"season_number": 1}],
+                "translations": {"translations": [
+                    {"iso_639_1": "en", "iso_3166_1": "US", "data": {"overview": "English"}},
+                    {"iso_639_1": "es", "iso_3166_1": "ES", "data": {"overview": "En español"}},
+                ]},
+            }
+        text = "Del otro español" if params["language"] == "es-ES" else ""
+        return {"episodes": [{"episode_number": 1, "name": "Uno", "overview": text}]}
+
+    monkeypatch.setattr(tmdb, "_get", fake_get)
+
+
+def test_localized_fills_missing_texts_from_the_same_language(monkeypatch):
+    _fake_show(monkeypatch, [])
+    out = asyncio.run(tmdb.localized("series", "tt5", "es-MX", True))
+    assert out["description"] == "En español" and out["genres"] == ["Crimen"]
+    assert out["videos"] == [{"season": 1, "episode": 1, "title": "Uno", "overview": "Del otro español"}]
+
+
+def test_localized_without_episodes_asks_for_no_seasons(monkeypatch):
+    calls = []
+    _fake_show(monkeypatch, calls)
+    assert asyncio.run(tmdb.localized("series", "tt5", "es-MX", False))["videos"] == []
+    assert not any("/season/" in path for path, _ in calls)
+
+
+def test_localized_route_rejects_unknown_languages(monkeypatch):
+    monkeypatch.setattr(settings, "tmdb_api_key", "k")
+    res = TestClient(app).get("/stremio/tmdb/localized/movie/tt5.json?lang=zz-ZZ")
+    assert res.status_code == 200 and res.json() == {"texts": None}
+
+
+def test_catalog_extra_keeps_ampersands_in_the_genre(monkeypatch):
+    seen = {}
+
+    async def fake_catalog(country, type_, catalog_id, extra):
+        seen.update(extra)
+        return []
+
+    monkeypatch.setattr(settings, "tmdb_api_key", "k")
+    monkeypatch.setattr(tmdb, "catalog", fake_catalog)
+    url = "/stremio/tmdb/MX/catalog/series/aetherio.netflix/genre=Action%20%26%20Adventure&skip=20.json"
+    assert TestClient(app).get(url).status_code == 200
+    assert seen == {"genre": "Action & Adventure", "skip": "20"}

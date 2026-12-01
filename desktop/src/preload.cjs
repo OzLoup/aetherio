@@ -8,6 +8,8 @@ const info = ipcRenderer.sendSync("desktop:info");
 contextBridge.exposeInMainWorld("desktop", {
   ...info,
   openExternal: (url) => ipcRenderer.invoke("desktop:open-external", url),
+  /** Small always-on-top window; resolves to whether it ended up on. */
+  setPip: (on) => ipcRenderer.invoke("desktop:pip", on),
   /** Casting to Chromecast / DLNA TVs on the local network. */
   // macOS only (Privacy & Security → Local Network); Windows has no such switch.
   ...(process.platform === "darwin"

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, net, protocol, screen, shell } from "electron";
+import { app, BaseWindow, ipcMain, net, protocol, screen, shell, WebContentsView } from "electron";
 import { appendFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -7,7 +7,7 @@ import ffmpegStatic from "ffmpeg-static";
 import { startCasting } from "./cast.mjs";
 import { keepFitting } from "./fit.mjs";
 import { startMediaServer } from "./media-server.mjs";
-import { createPip } from "./pip.mjs";
+import { createPip, fill } from "./pip.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -46,6 +46,10 @@ let caster;
 /** What's being cast: replayed on seek when the Mac re-packages it. */
 let castSession = null;
 let mainWindow = null;
+/** The page. It lives in a view so it can move to the floating window. */
+let mainView = null;
+/** Send to the page, if there is one. */
+const toPage = (...args) => mainView?.webContents.send(...args);
 let pip = null;
 let pendingAuth = null;
 
@@ -63,7 +67,8 @@ function handleDeepLink(url) {
   const fragment = new URLSearchParams(url.split("#")[1] ?? "");
   const payload = { token: fragment.get("token"), error: fragment.get("error") };
   if (mainWindow) {
-    mainWindow.webContents.send("desktop:auth", payload);
+    toPage("desktop:auth", payload);
+    pip?.exit(); // the main window is hidden while floating
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   } else {
@@ -109,13 +114,15 @@ function isAppUrl(url) {
 }
 
 function createWindow() {
-  const win = (mainWindow = new BrowserWindow({
+  const win = (mainWindow = new BaseWindow({
     width: 1400,
     height: 900,
     minWidth: 900,
     minHeight: 600,
     backgroundColor: "#15141c",
     title: "AetherIO",
+  }));
+  const view = (mainView = new WebContentsView({
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
       contextIsolation: true,
@@ -123,34 +130,52 @@ function createWindow() {
       nodeIntegration: false,
     },
   }));
+  view.setBackgroundColor("#15141c");
+  win.contentView.addChildView(view);
+  fill(win, view);
+  // While floating, the view belongs to the other window.
+  win.on("resize", () => win.contentView.children.includes(view) && fill(win, view));
+  win.on("focus", () => win.contentView.children.includes(view) && view.webContents.focus());
   const workArea = (w) => screen.getDisplayMatching(w.getBounds()).workArea;
-  pip = createPip(win, { workArea });
+  pip = createPip(win, view, {
+    createWindow: (options) => new BaseWindow(options),
+    workArea,
+    cursor: () => screen.getCursorScreenPoint(),
+    onChange: (on) => !view.webContents.isDestroyed() && view.webContents.send("desktop:pip", on),
+  });
   keepFitting(win, { workArea });
   win.on("closed", () => {
-    if (mainWindow === win) mainWindow = pip = null;
+    // A view doesn't close with its window: without this the page (and the
+    // video it's downloading) would stay alive.
+    if (!view.webContents.isDestroyed()) view.webContents.close();
+    if (mainWindow === win) mainWindow = mainView = pip = null;
   });
-  win.webContents.on("did-finish-load", () => {
-    pip?.exit(); // reloaded: the page no longer knows it was floating
+  // Reloading: the new page doesn't know it was floating. Not on "loaded",
+  // which can arrive late and close a floating window just opened.
+  view.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) pip?.exit();
+  });
+  view.webContents.on("did-finish-load", () => {
     if (pendingAuth) {
-      win.webContents.send("desktop:auth", pendingAuth);
+      view.webContents.send("desktop:auth", pendingAuth);
       pendingAuth = null;
     }
   });
   // Links meant for a new tab (Real-Debrid, addon config pages, YouTube)
   // open in the user's browser, not inside the app.
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  view.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
   // The window only ever shows the app: any other page (a link that would
   // navigate away) goes to the browser. Otherwise that page would get the
   // app's bridge (local video server, casting).
-  win.webContents.on("will-navigate", (event, url) => {
+  view.webContents.on("will-navigate", (event, url) => {
     if (isAppUrl(url)) return;
     event.preventDefault();
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
   });
-  win.loadURL(app.isPackaged ? "app://ui/" : DEV_URL);
+  view.webContents.loadURL(app.isPackaged ? "app://ui/" : DEV_URL);
 }
 
 app.whenReady().then(async () => {
@@ -169,6 +194,7 @@ app.whenReady().then(async () => {
     shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork"),
   );
   ipcMain.handle("desktop:pip", (_event, on) => pip?.set(on === true) ?? false);
+  ipcMain.on("desktop:pip-drag", (_event, phase) => pip?.drag(phase));
   ipcMain.on("desktop:info", (event) => {
     event.returnValue = {
       mediaBase: media.base,
@@ -179,9 +205,9 @@ app.whenReady().then(async () => {
   });
   // --- casting (Chromecast / DLNA), driven by the UI over IPC ---
   caster = startCasting({
-    onDevices: (devices) => mainWindow?.webContents.send("cast:devices", devices),
+    onDevices: (devices) => toPage("cast:devices", devices),
     onStatus: (status) =>
-      mainWindow?.webContents.send("cast:status", {
+      toPage("cast:status", {
         ...status,
         // Re-packaged streams start at the seek point: report file time.
         currentTime: status.currentTime + (castSession?.offset ?? 0),
@@ -236,7 +262,7 @@ app.whenReady().then(async () => {
   if (app.isPackaged) serveUi();
   createWindow();
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (!mainWindow) createWindow();
   });
 });
 
@@ -250,6 +276,9 @@ app.on("window-all-closed", () => {
   media?.stopAll();
   if (process.platform !== "darwin") app.quit();
 });
+
+// The floating window turns "close" into "go back": not when quitting.
+app.on("before-quit", () => pip?.dispose());
 
 app.on("will-quit", () => {
   caster?.destroy();

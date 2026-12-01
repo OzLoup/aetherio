@@ -5,10 +5,13 @@ import { useAddons } from "@/hooks/useAddons";
 import { useLibrary } from "@/hooks/useLibrary";
 import { useRatings } from "@/hooks/useRatings";
 import { buildTaste, genresOf, hasEnoughSignals, rankForYou, topGenres, type Signal } from "@/lib/forYou";
+import { genreKeys } from "@/lib/genres";
 import { browsableCatalogs, genreOptions, getCatalog, getMeta, type MetaPreview } from "@/lib/stremio";
 import { PosterCard } from "./PosterCard";
 import { t } from "@/i18n";
 
+// Catalogs asked per type (movies/series) and genre.
+const CATALOGS = 3;
 // How many recent watched/saved titles to look up for their genres.
 const LOOKUPS = 12;
 
@@ -27,6 +30,8 @@ export function ForYouRow() {
     (async () => {
       const history = await getHistory().catch(() => [] as ProgressEntry[]);
       const rated = new Set(ratings.map((r) => r.meta_id));
+      // Rated while the details carried no genres: look those up too.
+      const bare = ratings.filter((r) => !r.genres.length).slice(0, LOOKUPS);
 
       // Genres of watched/saved titles that weren't rated (ratings carry theirs).
       const toLookUp = [
@@ -41,8 +46,15 @@ export function ForYouRow() {
           return found ? { kind: x.kind, genres: genresOf(found.meta) } : null;
         }),
       );
+      const lookedRatings = await Promise.all(
+        bare.map(async (r): Promise<Signal | null> => {
+          const found = await getMeta(active, r.type, r.meta_id).catch(() => null);
+          return found ? { kind: "rating", rating: r.rating, genres: genresOf(found.meta) } : null;
+        }),
+      );
       const signals: Signal[] = [
-        ...ratings.map((r): Signal => ({ kind: "rating", rating: r.rating, genres: r.genres })),
+        ...lookedRatings.filter((s): s is Signal => s !== null),
+        ...ratings.filter((r) => r.genres.length).map((r): Signal => ({ kind: "rating", rating: r.rating, genres: r.genres })),
         ...looked.filter((s): s is Signal => s !== null),
       ];
       if (!hasEnoughSignals(signals)) {
@@ -52,20 +64,24 @@ export function ForYouRow() {
 
       const taste = buildTaste(signals);
       const genres = topGenres(taste, 3);
-      // Movie and series catalogs that can filter by those genres (Cinemeta's
-      // "Popular", or any addon's), one per type.
-      const sources = ["movie", "series"].flatMap((type) => {
-        for (const addon of active) {
-          const catalog = browsableCatalogs(addon.manifest).find((c) => c.type === type && genreOptions(c).length);
-          if (catalog) return [{ addon, catalog }];
-        }
-        return [];
+      // A few movie and series catalogs that can filter by those genres,
+      // each with its own name for them ("Terror", "Horror").
+      const requests = ["movie", "series"].flatMap((type) => {
+        const sources = active.flatMap((addon) =>
+          browsableCatalogs(addon.manifest)
+            .filter((c) => c.type === type)
+            .map((catalog) => ({ addon, catalog, options: genreOptions(catalog) })),
+        );
+        return genres.flatMap((g) =>
+          sources
+            .flatMap(({ addon, catalog, options }) => {
+              const genre = options.find((o) => genreKeys([o]).includes(g));
+              return genre ? [{ addon, catalog, genre }] : [];
+            })
+            .slice(0, CATALOGS)
+            .map(({ addon, catalog, genre }) => getCatalog(addon, type, catalog.id, { genre }).catch(() => [] as MetaPreview[])),
+        );
       });
-      const requests = sources.flatMap(({ addon, catalog }) =>
-        genres
-          .filter((g) => genreOptions(catalog).includes(g))
-          .map((g) => getCatalog(addon, catalog.type, catalog.id, { genre: g }).catch(() => [] as MetaPreview[])),
-      );
       const candidates = (await Promise.all(requests)).flat();
       const exclude = new Set([...rated, ...history.map((h) => h.meta_id), ...saved.map((s) => s.meta_id)]);
       if (!cancelled) setItems(rankForYou(candidates, taste, exclude));

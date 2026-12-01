@@ -23,6 +23,8 @@ import {
   metaGenres,
   trailerYouTubeId,
 } from "@/lib/meta";
+import { getTexts, textLanguage, withTexts } from "@/lib/localize";
+import { useProfiles } from "@/context/ProfileContext";
 import { streamsPath } from "@/lib/routes";
 import { MyListButton } from "@/components/catalog/MyListButton";
 import { RatingButtons } from "@/components/catalog/RatingButtons";
@@ -31,23 +33,40 @@ import { getMeta, type MetaDetail, type Video } from "@/lib/stremio";
 import { cn } from "@/lib/utils";
 import { t } from "@/i18n";
 
+const TEXTS_WAIT_MS = 2500;
+
 export default function Detail() {
   const { type = "", id = "" } = useParams();
   const { active, loading: addonsLoading } = useAddons();
   const leave = useLeaveDetail();
+  const { current } = useProfiles();
+  const textLang = textLanguage(current?.language);
   const [state, setState] = useState<{ key: string; meta: MetaDetail | null; source?: string } | null>(null);
   const key = `${type}|${id}`;
 
   useEffect(() => {
     if (addonsLoading) return;
     let cancelled = false;
-    getMeta(active, type, id).then((result) => {
-      if (!cancelled) setState({ key, meta: result?.meta ?? null, source: result?.addon.manifest.name });
-    });
+    // Texts in the app's language: waited for a moment so the page doesn't
+    // flash in English; if they're late they replace what's shown.
+    const texts = getTexts(type, id, textLang, type === "series");
+    const moment = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), TEXTS_WAIT_MS));
+    void (async () => {
+      const result = await getMeta(active, type, id);
+      const source = result?.addon.manifest.name;
+      const show = (meta: MetaDetail | null) => !cancelled && setState({ key, meta, source });
+      if (!result) return show(null);
+      const early = await Promise.race([texts, moment]);
+      show(withTexts(result.meta, early));
+      if (!early) {
+        const late = await texts;
+        if (late) show(withTexts(result.meta, late));
+      }
+    })();
     return () => {
       cancelled = true;
     };
-  }, [active, addonsLoading, type, id, key]);
+  }, [active, addonsLoading, type, id, key, textLang]);
 
   if (!state || state.key !== key) {
     return (

@@ -317,7 +317,35 @@ def _year_range(first: str, last: str, ongoing: bool) -> str:
     return start if not end or end == start else f"{start}–{end}"
 
 
-async def meta(type_: str, imdb_id: str, language: str) -> dict | None:
+def _sibling(language: str) -> str | None:
+    """Another region of the same language, for texts this one lacks (TMDB
+    often has es-ES but not es-MX)."""
+    if not language.startswith("es-"):
+        return None
+    return "es-MX" if language == "es-ES" else "es-ES"
+
+
+def _same_language_text(details: dict, language: str, field: str) -> str | None:
+    found = (details.get("translations") or {}).get("translations", [])
+    same = [x for x in found if x.get("iso_639_1") == language[:2]]
+    prefer = (_sibling(language) or "")[-2:]
+    same.sort(key=lambda x: x.get("iso_3166_1") != prefer)
+    return next((x["data"][field] for x in same if (x.get("data") or {}).get(field)), None)
+
+
+async def localized(type_: str, imdb_id: str, language: str, episodes: bool) -> dict | None:
+    """Only the texts of a title, to put over another addon's details."""
+    full = await meta(type_, imdb_id, language, episodes)
+    if full is None:
+        return None
+    out = {k: full[k] for k in ("description", "genres") if full.get(k)}
+    out["videos"] = [
+        {k: v[k] for k in ("season", "episode", "title", "overview") if k in v} for v in full.get("videos", [])
+    ]
+    return out
+
+
+async def meta(type_: str, imdb_id: str, language: str, episodes: bool = True) -> dict | None:
     """Stremio meta for an IMDb id: overview, cast, director, trailer and, for
     series, every episode (ids "tt…:season:episode", what streams addons use)."""
     kind = KINDS.get(type_)
@@ -328,8 +356,10 @@ async def meta(type_: str, imdb_id: str, language: str) -> dict | None:
     if not matches:
         return None
     tmdb_id = matches[0]["id"]
-    d = await _get(f"/{kind}/{tmdb_id}", language=language, append_to_response="credits,videos",
+    d = await _get(f"/{kind}/{tmdb_id}", language=language, append_to_response="credits,videos,translations",
                    include_video_language=f"{language.split('-')[0]},en")
+    if not d.get("overview"):
+        d = {**d, "overview": _same_language_text(d, language, "overview")}
     out = to_meta(d, type_, imdb_id)
     out["genres"] = [g["name"] for g in d.get("genres", [])]
     cast = [c["name"] for c in (d.get("credits") or {}).get("cast", [])[:8]]
@@ -354,6 +384,8 @@ async def meta(type_: str, imdb_id: str, language: str) -> dict | None:
         return out
 
     out["releaseInfo"] = _year_range(d.get("first_air_date") or "", d.get("last_air_date") or "", d.get("in_production", False))
+    if not episodes:
+        return out
     seasons = [x["season_number"] for x in d.get("seasons", []) if x.get("season_number") is not None]
 
     async def season(n: int) -> list[dict]:
@@ -361,6 +393,14 @@ async def meta(type_: str, imdb_id: str, language: str) -> dict | None:
             data = await _get(f"/tv/{tmdb_id}/season/{n}", language=language)
         except TmdbError:
             return []
+        spare: dict[int, dict] = {}
+        sibling = _sibling(language)
+        if sibling and any(not e.get("overview") for e in data.get("episodes", [])):
+            try:
+                other = await _get(f"/tv/{tmdb_id}/season/{n}", language=sibling)
+                spare = {e["episode_number"]: e for e in other.get("episodes", []) if e.get("episode_number") is not None}
+            except TmdbError:
+                pass
         videos = []
         for e in data.get("episodes", []):
             num = e.get("episode_number")
@@ -372,6 +412,8 @@ async def meta(type_: str, imdb_id: str, language: str) -> dict | None:
                 v["released"] = f"{e['air_date']}T00:00:00.000Z"
             if e.get("overview"):
                 v["overview"] = e["overview"]
+            elif spare.get(num, {}).get("overview"):
+                v["overview"] = spare[num]["overview"]
             if e.get("still_path"):
                 v["thumbnail"] = f"{IMAGES}/w300{e['still_path']}"
             videos.append(v)

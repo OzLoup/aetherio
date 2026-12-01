@@ -7,6 +7,8 @@ import { easeOutExpo, springs } from "@/components/motion/presets";
 import { buttonVariants } from "@/components/ui/button";
 import { MyListButton } from "./MyListButton";
 import { typeLabel } from "@/lib/labels";
+import { useProfiles } from "@/context/ProfileContext";
+import { getTexts, textLanguage, withTexts } from "@/lib/localize";
 import { detailPath, streamsPath } from "@/lib/routes";
 import { getCatalog, type AddonRef, type MetaPreview } from "@/lib/stremio";
 import { remoteMode } from "@/lib/spatialNav";
@@ -28,6 +30,8 @@ export function FeaturedHero({ addon, type, catalogId }: { addon: AddonRef; type
   const reduce = useReducedMotion();
   const rootRef = useRef<HTMLElement>(null);
   const remote = remoteMode();
+  const { current } = useProfiles();
+  const textLang = textLanguage(current?.language);
 
   useEffect(() => {
     let cancelled = false;
@@ -37,12 +41,18 @@ export function FeaturedHero({ addon, type, catalogId }: { addon: AddonRef; type
         const good = metas.filter((m) => m.poster && m.background).slice(0, COUNT);
         setItems(good);
         setActive(Math.min(2, Math.max(0, good.length - 1)));
+        // Descriptions in the app's language, as they arrive.
+        for (const m of good) {
+          void getTexts(m.type, m.id, textLang).then((texts) => {
+            if (texts && !cancelled) setItems((prev) => prev.map((x) => (x.id === m.id ? withTexts(x, texts) : x)));
+          });
+        }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [addon, type, catalogId]);
+  }, [addon, type, catalogId, textLang]);
 
   // Autoplay, paused while the user is on it (hover/focus) or tab hidden.
   useEffect(() => {

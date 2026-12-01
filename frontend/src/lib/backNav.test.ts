@@ -39,3 +39,11 @@ describe("back follows the title", () => {
     expect(stepsBackTo(["page"])).toBeNull();
   });
 });
+
+it("the episode list opened in place of the player still goes back to Home", () => {
+  at(10, "/");
+  at(11, "/streams/series/tt1:1:2");
+  at(12, "/play/series/tt1:1:2");
+  at(12, "/detail/series/tt1");
+  expect(stepsBackTo(["page"])).toBe(2);
+});

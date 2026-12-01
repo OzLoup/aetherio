@@ -39,6 +39,9 @@ export interface NativePlayRequest {
   accentColor?: string;
   /** "Siguiente episodio" button label (e.g. "T1E3"); absent = no next episode. */
   nextEpisode?: string;
+  /** Same for the one before, and whether to show "Capítulos" (1.0.7+). */
+  previousEpisode?: string;
+  episodeList?: boolean;
   /** Subtitle timing to start with (feature "subsync": the subtitles go
    * as they are and the player moves them). */
   subtitleSync?: { offset: number; scale: number };
@@ -46,9 +49,9 @@ export interface NativePlayRequest {
 
 /** Sent by the native player: every ~15 s, on pause, and when closing. */
 export interface NativePlayerEvent {
-  /** versions = the user asked for another language/quality; next = next
-   * episode; subsync = new subtitle timing (message: {"offset", "scale"}). */
-  type: "progress" | "closed" | "error" | "versions" | "next" | "subsync";
+  /** versions = the user asked for another language/quality; next /
+   * previous = that episode; episodes = the list of them; subsync = new subtitle timing (message: {"offset", "scale"}). */
+  type: "progress" | "closed" | "error" | "versions" | "next" | "previous" | "episodes" | "subsync";
   positionMs: number;
   durationMs: number;
   message?: string;

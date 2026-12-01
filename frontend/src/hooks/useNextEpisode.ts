@@ -65,11 +65,12 @@ export function useAdjacentEpisodes(addons: AddonRef[], type: string, ctx?: Prog
   return adjacent;
 }
 
-/** The next released episode, for the players: undefined while looking it
- * up, null when there's none. Its link starts the best source by itself. */
-export function useNextEpisode(addons: AddonRef[], type: string, ctx?: ProgressContext) {
+/** The released episodes around this one, for the players: undefined while
+ * looking them up. Their links start the best source by themselves. */
+export function usePlayerEpisodes(addons: AddonRef[], type: string, ctx?: ProgressContext) {
   const adjacent = useAdjacentEpisodes(addons, type, ctx);
   if (adjacent === undefined) return undefined;
   // auto=1: the picker starts the best ready source by itself.
-  return adjacent.next && { ...adjacent.next, href: `${adjacent.next.href}&auto=1` };
+  const auto = (ep: EpisodeLink | null) => ep && { ...ep, href: `${ep.href}&auto=1` };
+  return { previous: auto(adjacent.previous), next: auto(adjacent.next) };
 }

@@ -194,12 +194,26 @@ public class PlayerActivity extends Activity {
         if (hasNext) {
             String label = getString(R.string.next_episode, next);
             Button nextButton = findViewById(R.id.next_episode);
-            nextButton.setText(label);
+            nextButton.setText(getString(R.string.next_episode_short, next));
             nextButton.setVisibility(View.VISIBLE);
-            nextButton.setOnClickListener(v -> goNext());
+            nextButton.setOnClickListener(v -> goTo("next"));
             nextOverlay.setText(label);
-            nextOverlay.setOnClickListener(v -> goNext());
+            nextOverlay.setOnClickListener(v -> goTo("next"));
         }
+        String previous = req.optString("previousEpisode", "");
+        if (!previous.isEmpty()) {
+            Button previousButton = findViewById(R.id.previous_episode);
+            previousButton.setText(getString(R.string.previous_episode, previous));
+            previousButton.setVisibility(View.VISIBLE);
+            previousButton.setOnClickListener(v -> goTo("previous"));
+        }
+        boolean hasList = req.optBoolean("episodeList");
+        if (hasList) {
+            View list = findViewById(R.id.episode_list);
+            list.setVisibility(View.VISIBLE);
+            list.setOnClickListener(v -> goTo("episodes"));
+        }
+        if (hasNext || hasList || !previous.isEmpty()) findViewById(R.id.episode_bar).setVisibility(View.VISIBLE);
         applyAccent(req.optString("accentColor", ""));
         preferLatino = req.optBoolean("preferLatino");
         boolean subtitlesOn = req.optBoolean("subtitlesOn");
@@ -530,11 +544,12 @@ public class PlayerActivity extends Activity {
         ((Button) findViewById(R.id.sync_speed)).setText(speed);
     }
 
-    private void goNext() {
+    /** Out to another episode or their list ("next", "previous", "episodes"). */
+    private void goTo(String where) {
         if (player == null || finishedSent) return;
         finishedSent = true;
         long duration = player.getDuration();
-        PlayerEvents.send("next", player.getCurrentPosition(), duration == C.TIME_UNSET ? 0 : duration, null);
+        PlayerEvents.send(where, player.getCurrentPosition(), duration == C.TIME_UNSET ? 0 : duration, null);
         finish();
     }
 
@@ -556,7 +571,7 @@ public class PlayerActivity extends Activity {
             return;
         }
         float density = getResources().getDisplayMetrics().density;
-        for (int id : new int[] {R.id.versions, R.id.sync_subs, R.id.next_episode, R.id.scrub_time,
+        for (int id : new int[] {R.id.versions, R.id.sync_subs, R.id.previous_episode, R.id.episode_list, R.id.next_episode, R.id.scrub_time,
                 R.id.sync_earlier, R.id.sync_later, R.id.sync_track, R.id.sync_speed, R.id.sync_reset, R.id.sync_done}) {
             findViewById(id).setBackground(topButton(accent, density));
         }
@@ -642,7 +657,7 @@ public class PlayerActivity extends Activity {
 
     /** Visible buttons of the top bar, left to right. */
     private View firstTopButton() {
-        for (int id : new int[] {R.id.versions, R.id.sync_subs, R.id.next_episode}) {
+        for (int id : new int[] {R.id.versions, R.id.sync_subs, R.id.previous_episode, R.id.episode_list, R.id.next_episode}) {
             View b = findViewById(id);
             if (b.getVisibility() == View.VISIBLE) return b;
         }
@@ -741,6 +756,10 @@ public class PlayerActivity extends Activity {
             // Keep the controls (and this bar) up while the user is on the button.
             view.showController();
             if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN && event.getAction() == KeyEvent.ACTION_DOWN) {
+                // Two rows: from the first one down to the episodes.
+                View below = getCurrentFocus() == null ? null : getCurrentFocus().focusSearch(View.FOCUS_DOWN);
+                View episodeBar = findViewById(R.id.episode_bar);
+                if (!episodeBar.hasFocus() && below != null && below.getParent() == episodeBar && below.requestFocus()) return true;
                 View playPause = view.findViewById(androidx.media3.ui.R.id.exo_play_pause);
                 if (playPause != null && playPause.requestFocus()) return true;
             }

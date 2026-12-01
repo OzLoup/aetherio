@@ -1,4 +1,4 @@
-import { AlertTriangle, Airplay, ArrowLeft, Cast, Check, Copy, Download, Gauge, Languages, ListVideo, Loader2, SkipForward, Maximize, Minimize, PictureInPicture2, Play, RotateCw, Subtitles, VolumeX, Wifi, X } from "lucide-react";
+import { AlertTriangle, Airplay, ArrowLeft, Cast, Check, Copy, Download, Gauge, Languages, ListVideo, Loader2, SkipForward, Maximize, Minimize, PictureInPicture2, Play, RotateCw, SkipBack, Subtitles, VolumeX, Wifi, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useLeaveFlow } from "@/lib/backNav";
@@ -11,14 +11,14 @@ import { useAddons } from "@/hooks/useAddons";
 import { useCasting } from "@/hooks/useCasting";
 import { useDesktopSource } from "@/hooks/useDesktopSource";
 import { useProgressSaver } from "@/hooks/useProgressSaver";
-import { useNextEpisode } from "@/hooks/useNextEpisode";
+import { usePlayerEpisodes } from "@/hooks/useNextEpisode";
 import { formatTime } from "@/lib/format";
 import { usePlayback } from "@/hooks/usePlayback";
 import { guessContentType, isMkv } from "@/lib/cast";
 import { mediaSupport } from "@/lib/browser";
 import { audioTrackLabel, desktop, embeddedSubtitleUrl, isTrackInLanguage, subtitleTrackLabel } from "@/lib/desktop";
 import { languageInfo, streamLangLabel, subtitleLabel } from "@/lib/languages";
-import { playerPath, streamsPath } from "@/lib/routes";
+import { episodesPath, playerPath, streamsPath } from "@/lib/routes";
 import { isDebridStream, isDubbedFor, isMultiAudio, languageOptions, markShortClip, lighterOption, placeholderMax, qualityOptions, type AltStream, type AudioChoice } from "@/lib/streams";
 import { getSubtitles, type Extra, type Subtitle } from "@/lib/stremio";
 import { chooseSubtitles, fetchSubtitleVtt, FPS_SCALES, getSubsPref, getSubtitleSync, NO_SYNC, retimeVtt, saveSubtitleSync, setSubsPref, type SubtitleSync } from "@/lib/subtitles";
@@ -577,13 +577,16 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
   // --- progress: Continuar viendo / history / watched (synced per profile) ---
   const remote = casting.remote;
   // Series: offer the next episode near the end (credits) and when it ends.
-  const nextEp = useNextEpisode(active, type, state.progress);
+  const episodes = usePlayerEpisodes(active, type, state.progress);
+  const nextEp = episodes?.next;
+  const previousEp = episodes?.previous;
+  const episodeList = episodesPath(type, state.progress);
   const [ended, setEnded] = useState(false);
   const nearEnd = playback.duration > 0 && playback.duration - playback.currentTime <= 60;
-  function goToNextEpisode() {
-    if (!nextEp) return;
+  /** Another episode or the list of them, in place of this player. */
+  function goTo(href: string) {
     progressSaver.saveNow();
-    navigate(nextEp.href, { replace: true });
+    navigate(href, { replace: true });
   }
 
   const progressSaver = useProgressSaver({
@@ -800,6 +803,29 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
     video.play().catch(() => {});
   }
 
+  const episodeButtons = (
+    <>
+      {previousEp && (
+        <BarButton label={`${t("Episodio anterior")} (${previousEp.code})`} onClick={() => goTo(previousEp.href)}>
+          <SkipBack />
+          <span className="hidden text-sm xl:inline">{previousEp.code}</span>
+        </BarButton>
+      )}
+      {episodeList && !pip && (
+        <BarButton label={t("Lista de capítulos")} onClick={() => goTo(episodeList)}>
+          <ListVideo />
+          <span className="hidden text-sm sm:inline">{t("Capítulos")}</span>
+        </BarButton>
+      )}
+      {nextEp && (
+        <BarButton label={`${t("Siguiente episodio")} (${nextEp.code})`} onClick={() => goTo(nextEp.href)}>
+          <SkipForward />
+          <span className="hidden text-sm xl:inline">{nextEp.code}</span>
+        </BarButton>
+      )}
+    </>
+  );
+
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(url);
@@ -866,7 +892,7 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
       {nextEp && (nearEnd || ended) && !fatal && (
         <button
           type="button"
-          onClick={goToNextEpisode}
+          onClick={() => goTo(nextEp.href)}
           className="absolute bottom-28 right-6 z-10 flex items-center gap-2 rounded-md bg-white px-5 py-3 font-semibold text-black shadow-lg transition hover:bg-white/85 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/60"
           autoFocus
         >
@@ -895,6 +921,8 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
           <ArrowLeft />
         </Button>
         <p className="min-w-0 flex-1 truncate font-medium">{title}</p>
+        {/* Narrow screens: the bar at the bottom has no room for them. */}
+        <div className={`flex items-center gap-0.5 lg:hidden ${chromeVisible || menu ? "pointer-events-auto" : ""}`}>{episodeButtons}</div>
       </div>
 
       {resumeNote && startAt ? (
@@ -936,12 +964,7 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
         }}
         right={
           <>
-            {nextEp && (
-              <BarButton label={t("Siguiente episodio")} onClick={goToNextEpisode}>
-                <SkipForward />
-                <span className="hidden text-sm sm:inline">{nextEp.code}</span>
-              </BarButton>
-            )}
+            <div className="hidden items-center gap-1 lg:flex">{episodeButtons}</div>
             {!pip && (alternatives.length > 0 || hlsLevels.length > 1) && (
               <BarButton
                 label={t("Calidad")}

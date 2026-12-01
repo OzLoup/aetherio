@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resumePoint, type ProgressEntry } from "@/api/progress";
 import { nextEpisode, previousEpisode } from "./episodes";
-import { progressContextFrom, streamsPath } from "./routes";
+import { episodesPath, progressContextFrom, streamsPath } from "./routes";
 
 const ep = (season: number, episode: number, released = "2020-01-01") => ({ id: `tt1:${season}:${episode}`, season, episode, released });
 
@@ -42,5 +42,17 @@ describe("progress context in the URL", () => {
   it("derives the title id from an episode id for old links", () => {
     expect(progressContextFrom(new URLSearchParams("title=X"), "series", "kitsu:123:1:5").metaId).toBe("kitsu:123");
     expect(progressContextFrom(new URLSearchParams("title=X"), "movie", "tt9").metaId).toBe("tt9");
+  });
+});
+
+describe("episodesPath", () => {
+  const ctx = { metaId: "tt1", type: "series", name: "X" };
+  it("opens the series page on the episode", () => {
+    expect(episodesPath("series", { ...ctx, season: 0, episode: 3 })).toBe("/detail/series/tt1?s=0&e=3");
+    expect(episodesPath("series", ctx)).toBe("/detail/series/tt1");
+  });
+  it("has nothing to show for movies or without a title", () => {
+    expect(episodesPath("movie", { ...ctx, type: "movie" })).toBeNull();
+    expect(episodesPath("series")).toBeNull();
   });
 });

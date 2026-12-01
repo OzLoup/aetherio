@@ -39,6 +39,8 @@ export const en: Record<string, string> = {
   "Crea tu cuenta": "Create your account",
   "Email": "Email",
   "Contraseña": "Password",
+  "Mostrar contraseña": "Show password",
+  "Ocultar contraseña": "Hide password",
   "Nombre": "Name",
   "Entrar": "Sign in",
   "Entrando...": "Signing in...",

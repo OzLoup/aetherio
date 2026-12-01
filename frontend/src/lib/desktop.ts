@@ -14,6 +14,9 @@ export interface DesktopInfo {
   openExternal: (url: string) => Promise<void>;
   /** Picture in picture (apps from 1.0.4): resolves to whether it's on. */
   setPip?: (on: boolean) => Promise<boolean>;
+  /** From 1.0.5 (frameless): changes from outside the page, and dragging. */
+  onPip?: (callback: (on: boolean) => void) => () => void;
+  dragPip?: (phase: "start" | "move" | "end") => void;
   /** macOS → Privacy & Security → Local Network. */
   openLocalNetworkSettings?: () => Promise<void>;
   /** Cast to Chromecast / DLNA TVs on the local network (macOS app). */

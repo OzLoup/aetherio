@@ -672,6 +672,18 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
 
+  useEffect(
+    () =>
+      desktop?.onPip?.((on) => {
+        pipOn = on;
+        setPip(on);
+      }),
+    [],
+  );
+  // Floating there's no title bar: the video itself moves the window. A press
+  // that moved isn't a click (it would pause).
+  const pipDrag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+
   const togglePip = useCallback(async () => {
     if (!desktop?.setPip) return;
     setMenu(null);
@@ -810,7 +822,23 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
         autoPlay
         playsInline
         x-webkit-airplay="allow"
+        onPointerDown={(e) => {
+          pipDrag.current = null;
+          if (!pipOn || e.button !== 0 || !desktop?.dragPip) return;
+          pipDrag.current = { x: e.screenX, y: e.screenY, moved: false };
+          e.currentTarget.setPointerCapture(e.pointerId);
+          desktop.dragPip("start");
+        }}
+        onPointerMove={(e) => {
+          const d = pipDrag.current;
+          if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          if (!d.moved && Math.hypot(e.screenX - d.x, e.screenY - d.y) < 4) return;
+          d.moved = true;
+          desktop?.dragPip?.("move");
+        }}
+        onLostPointerCapture={() => desktop?.dragPip?.("end")}
         onClick={() => {
+          if (pipDrag.current?.moved) return;
           if (menu) setMenu(null);
           else togglePlay();
         }}

@@ -10,6 +10,14 @@ contextBridge.exposeInMainWorld("desktop", {
   openExternal: (url) => ipcRenderer.invoke("desktop:open-external", url),
   /** Small always-on-top window; resolves to whether it ended up on. */
   setPip: (on) => ipcRenderer.invoke("desktop:pip", on),
+  /** Told when it changes, also from outside the page (window closed). */
+  onPip: (callback) => {
+    const l = (_e, on) => callback(on);
+    ipcRenderer.on("desktop:pip", l);
+    return () => ipcRenderer.removeListener("desktop:pip", l);
+  },
+  /** "start" | "move" | "end": the floating window follows the mouse. */
+  dragPip: (phase) => ipcRenderer.send("desktop:pip-drag", phase),
   /** Casting to Chromecast / DLNA TVs on the local network. */
   // macOS only (Privacy & Security → Local Network); Windows has no such switch.
   ...(process.platform === "darwin"

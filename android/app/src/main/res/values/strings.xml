@@ -3,6 +3,9 @@
     <string name="app_name">AetherIO</string>
     <string name="versions">Idioma y calidad</string>
     <string name="next_episode">Siguiente episodio · %1$s</string>
+    <string name="previous_episode">Anterior · %1$s</string>
+    <string name="next_episode_short">Siguiente · %1$s</string>
+    <string name="episode_list">Lista de capítulos</string>
     <string name="sync_subs">Sincronizar subtítulos</string>
     <string name="sync_minus">−</string>
     <string name="sync_plus">+</string>

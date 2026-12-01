@@ -1,6 +1,6 @@
 import { ArrowLeft, Check, CheckCheck, Clapperboard, Eye, EyeOff, Loader2, Play, RotateCcw, Star, Video as VideoIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useEffect, useRef, useState, type Ref } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useLeaveDetail } from "@/lib/backNav";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -249,10 +249,20 @@ function Episodes({
   progress: ReturnType<typeof useMetaProgress>;
 }) {
   const seasons = groupBySeason(videos);
-  const [season, setSeason] = useState(seasons[0]?.season ?? 1);
+  // "?s=2&e=5": "Lista de capítulos" in the player and the sources list,
+  // opens on the episode you were at.
+  const [params] = useSearchParams();
+  const asked = videos.find(
+    (v) => params.has("s") && params.has("e") && v.season === Number(params.get("s")) && episodeNumber(v) === Number(params.get("e")),
+  );
+  const [season, setSeason] = useState(asked?.season ?? seasons[0]?.season ?? 1);
+  const askedItem = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    askedItem.current?.scrollIntoView({ block: "center" });
+  }, []);
   // Once the progress arrives, open on the season you're in (only once,
   // so it doesn't fight the user's own tab clicks).
-  const jumped = useRef(false);
+  const jumped = useRef(Boolean(asked));
   useEffect(() => {
     if (jumped.current || progress.byVideo.size === 0) return;
     jumped.current = true;
@@ -298,6 +308,8 @@ function Episodes({
         {current.episodes.map((v) => (
           <EpisodeItem
             key={v.id}
+            here={v.id === asked?.id}
+            itemRef={v.id === asked?.id ? askedItem : undefined}
             video={v}
             meta={meta}
             entry={progress.byVideo.get(v.id)}
@@ -310,11 +322,16 @@ function Episodes({
 }
 
 function EpisodeItem({
+  here,
+  itemRef,
   video,
   meta,
   entry,
   onToggleWatched,
 }: {
+  /** The episode you came from (marked, and where the remote starts). */
+  here: boolean;
+  itemRef?: Ref<HTMLLIElement>;
   video: Video;
   meta: MetaDetail;
   entry?: { watched: boolean; position: number; duration: number };
@@ -340,11 +357,13 @@ function EpisodeItem({
   };
 
   return (
-    <li className="flex items-center gap-1">
+    <li ref={itemRef} className="flex items-center gap-1" data-remote-start={here || undefined}>
       <Link
         to={streamsPath(meta.type, video.id, fullTitle, ctx)}
+        aria-current={here || undefined}
         className={cn(
           "flex min-w-0 flex-1 gap-3 rounded-lg p-2 transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          here && "bg-muted",
           !released && "opacity-60",
         )}
       >

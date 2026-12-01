@@ -5,6 +5,17 @@ export function detailPath(type: string, id: string) {
 
 import type { ProgressContext } from "@/api/progress";
 
+/** The series page, opened on the season and episode being watched. Null for
+ * movies and channels. */
+export function episodesPath(type: string, ctx?: ProgressContext) {
+  if (type !== "series" || !ctx?.metaId) return null;
+  const params = new URLSearchParams();
+  if (ctx.season != null) params.set("s", String(ctx.season));
+  if (ctx.episode != null) params.set("e", String(ctx.episode));
+  const query = params.toString();
+  return detailPath(type, ctx.metaId) + (query ? `?${query}` : "");
+}
+
 /** Stream picker for a playable item (a movie, or one episode: "tt123:1:2").
  * `ctx` travels in the URL so the progress can be saved even after a reload. */
 export function streamsPath(type: string, videoId: string, title: string, ctx?: ProgressContext) {

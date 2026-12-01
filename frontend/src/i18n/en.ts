@@ -149,6 +149,8 @@ export const en: Record<string, string> = {
   "Quitar {name} de Continuar viendo": "Remove {name} from Continue watching",
   "Siguiente: {code}": "Next: {code}",
   "Siguiente episodio": "Next episode",
+  "Episodio anterior": "Previous episode",
+  "Lista de capítulos": "Episode list",
   "Buscando la mejor fuente…": "Finding the best source…",
   "Elegir yo": "Let me choose",
   "Sin fuentes y sin avance desde hace un rato: probablemente no termine. Mejor elige otra fuente.": "No seeds and no progress for a while: it probably won't finish. Better pick another source.",

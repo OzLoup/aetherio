@@ -6,12 +6,12 @@ import { saveProgress } from "@/api/progress";
 import { Button } from "@/components/ui/button";
 import { useProfiles } from "@/context/ProfileContext";
 import { useAddons } from "@/hooks/useAddons";
-import { useNextEpisode } from "@/hooks/useNextEpisode";
+import { usePlayerEpisodes } from "@/hooks/useNextEpisode";
 import { android, type NativeSubtitle } from "@/lib/android";
 import { onRemoteBack } from "@/lib/spatialNav";
 import { DebridProgress } from "@/components/player/DebridProgress";
 import { languageInfo, streamLangLabel, subtitleLabel } from "@/lib/languages";
-import { playerPath } from "@/lib/routes";
+import { episodesPath, playerPath } from "@/lib/routes";
 import { isDebridStream, isDubbedFor, isMultiAudio, languageOptions, markShortClip, placeholderMax, qualityOptions, type AltStream, type AudioChoice } from "@/lib/streams";
 import { getSubtitles, type Extra, type Subtitle } from "@/lib/stremio";
 import { chooseSubtitles, fetchSubtitleVtt, getSubsPref, getSubtitleSync, NO_SYNC, retimeVtt, saveSubtitleSync } from "@/lib/subtitles";
@@ -64,9 +64,10 @@ export function NativePlayer({ type, id, state }: { type: string; id: string; st
   const langOptions = languageOptions(alternatives);
   const qualities = qualityOptions(alternatives, stream.url ?? "", languages, language);
   const hasVersions = langOptions.length > 1 || qualities.length > 1;
-  const nextEp = useNextEpisode(active, type, progress);
-  const nextRef = useRef(nextEp);
-  nextRef.current = nextEp;
+  const episodes = usePlayerEpisodes(active, type, progress);
+  const episodesRef = useRef(episodes);
+  episodesRef.current = episodes;
+  const episodeList = episodesPath(type, progress);
 
   /** Same title, another file, same minute (the page remounts per stream). */
   function switchTo(alt: AltStream) {
@@ -111,7 +112,9 @@ export function NativePlayer({ type, id, state }: { type: string; id: string; st
       subtitles,
       subtitlesOn,
       hasVersions,
-      nextEpisode: nextRef.current?.code || undefined,
+      nextEpisode: episodesRef.current?.next?.code || undefined,
+      previousEpisode: episodesRef.current?.previous?.code || undefined,
+      episodeList: episodeList !== null,
       accentColor: accentHex(),
       // Read now: the player may have changed it since the last launch.
       subtitleSync: nativeSync ? getSubtitleSync(id) : undefined,
@@ -151,9 +154,9 @@ export function NativePlayer({ type, id, state }: { type: string; id: string; st
       })();
       const timeout = new Promise<NativeSubtitle[]>((resolve) => window.setTimeout(() => resolve([]), SUBTITLES_WAIT_MS));
       const subtitles = await Promise.race([load, timeout]);
-      // The native player only gets "Siguiente episodio" at launch: give the
+      // The native player only gets the episode buttons at launch: give the
       // lookup (started at the same time) a moment to finish.
-      for (let waited = 0; nextRef.current === undefined && waited < 4000; waited += 200) {
+      for (let waited = 0; episodesRef.current === undefined && waited < 4000; waited += 200) {
         await new Promise((r) => window.setTimeout(r, 200));
       }
       if (!cancelled) launch(subtitles, (startAt ?? 0) * 1000);
@@ -191,10 +194,10 @@ export function NativePlayer({ type, id, state }: { type: string; id: string; st
         }
         void save(e.positionMs, e.durationMs, true).finally(leave);
         setStatus("closed");
-      } else if (e.type === "next") {
-        const next = nextRef.current;
+      } else if (e.type === "next" || e.type === "previous" || e.type === "episodes") {
+        const href = e.type === "episodes" ? episodeList : episodesRef.current?.[e.type]?.href;
         setStatus("closed");
-        void save(e.positionMs, e.durationMs, true).finally(() => (next ? navigate(next.href, { replace: true }) : leave()));
+        void save(e.positionMs, e.durationMs, true).finally(() => (href ? navigate(href, { replace: true }) : leave()));
       } else if (e.type === "versions") {
         void save(e.positionMs, e.durationMs, true);
         setStatus("versions");

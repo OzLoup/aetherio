@@ -141,6 +141,8 @@ class WatchProgress(Base):
     poster: Mapped[str | None] = mapped_column(Text, nullable=True)
     season: Mapped[int | None] = mapped_column(Integer, nullable=True)
     episode: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Seen through a +18 addon (app/adult.py): hidden while the profile has +18 off.
+    adult: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     episode_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), index=True
@@ -182,6 +184,8 @@ class LibraryItem(Base):
     type: Mapped[str] = mapped_column(String(30))
     name: Mapped[str] = mapped_column(String(500))
     poster: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Seen through a +18 addon (app/adult.py): hidden while the profile has +18 off.
+    adult: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     poster_shape: Mapped[str | None] = mapped_column(String(20), nullable=True)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
@@ -252,6 +256,8 @@ class DebridDownload(Base):
     episode_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # The source as the addon described it (name/title/languages; never its URL,
     # which can carry the debrid key).
+    # Seen through a +18 addon (app/adult.py): hidden while the profile has +18 off.
+    adult: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     source: Mapped[dict] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 

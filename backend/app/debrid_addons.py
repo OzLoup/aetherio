@@ -18,7 +18,8 @@ import json
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 TORRENTIO_IDS = {"com.stremio.torrentio.addon"}
-COMET_IDS = {"stremio.comet.fast"}
+# ElfHosted's Comet reports its host name as id (checked 2026-12-02).
+COMET_IDS = {"stremio.comet.fast", "comet.elfhosted.com"}
 
 
 def kind(url: str, manifest: dict | None = None) -> str | None:

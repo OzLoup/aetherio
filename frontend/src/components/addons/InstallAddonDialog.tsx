@@ -14,6 +14,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { configureUrl, type Manifest } from "@/lib/stremio";
+import { useNavigate } from "react-router-dom";
+import { isShareLink, SHARE_PATH } from "@/lib/shareAddons";
 import { AddonBadges } from "./AddonBadges";
 import { AddonLogo } from "./AddonLogo";
 import { useProfiles } from "@/context/ProfileContext";
@@ -32,6 +34,7 @@ export function InstallAddonDialog({ open, onOpenChange, initialUrl, preview, in
   const [result, setResult] = useState<AddonPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const navigate = useNavigate();
 
   useEffect(() => {
     if (open) {
@@ -43,6 +46,12 @@ export function InstallAddonDialog({ open, onOpenChange, initialUrl, preview, in
 
   async function handlePreview(e: FormEvent) {
     e.preventDefault();
+    // A "Compartir mis addons" link: its own page installs all of them.
+    if (isShareLink(url)) {
+      onOpenChange(false);
+      navigate(SHARE_PATH + url.slice(url.indexOf("#")));
+      return;
+    }
     setLoading(true);
     setError(null);
     setResult(null);

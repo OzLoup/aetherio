@@ -318,6 +318,7 @@ function ParentalControl({ onSaved }: { onSaved: () => void }) {
   const [asking, setAsking] = useState(false);
   if (!current) return null;
   const hasPin = Boolean(user?.has_pin);
+  const hasPassword = Boolean(user?.has_password);
 
   async function savePin(e: FormEvent) {
     e.preventDefault();
@@ -329,8 +330,10 @@ function ParentalControl({ onSaved }: { onSaved: () => void }) {
       await api.put("/auth/pin", {
         pin: pinForm.next,
         // The current PIN, or the account password if it was forgotten.
+        // The first PIN takes the password (anyone with the app open could
+        // otherwise create one and turn +18 on).
         current_pin: hasPin && /^\d{4,8}$/.test(old) ? old : null,
-        password: hasPin ? old : null,
+        password: old || null,
       });
       setPinForm({ current: "", next: "", confirm: "" });
       setPinState("done");
@@ -371,17 +374,17 @@ function ParentalControl({ onSaved }: { onSaved: () => void }) {
         <span className="flex flex-col gap-0.5">
           <span className="text-sm font-medium">{t("Permitir contenido para adultos en {name}", { name: current.name })}</span>
           <span className="text-xs text-muted-foreground">
-            {t("Activarlo pide el PIN; apagarlo no. Mientras está apagado, los addons, listas y canales +18 de este perfil se ocultan.")}
+            {t("Activarlo pide el PIN; apagarlo no. Mientras está apagado, se ocultan los addons, listas y canales +18 de este perfil, y lo que se vio en ellos (Continuar viendo, Historial, Mi lista y Descargas).")}
           </span>
         </span>
       </label>
 
       <form onSubmit={savePin} className="flex flex-col gap-3 border-t border-border pt-4">
         <p className="text-sm font-medium">{hasPin ? t("Cambiar PIN") : t("Crear PIN")}</p>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {hasPin && (
-            <Field label={t("PIN actual o contraseña")} htmlFor="pin-current">
-              <Input id="pin-current" type="password" autoComplete="off" value={pinForm.current} onChange={(e) => setPinForm({ ...pinForm, current: e.target.value })} />
+        <div className="flex flex-col gap-3">
+          {(hasPin || hasPassword) && (
+            <Field label={hasPin ? t("PIN actual o contraseña") : t("Contraseña de la cuenta")} htmlFor="pin-current">
+              <Input id="pin-current" type="password" autoComplete={hasPin ? "off" : "current-password"} value={pinForm.current} onChange={(e) => setPinForm({ ...pinForm, current: e.target.value })} />
             </Field>
           )}
           <Field label={t("PIN nuevo (4 a 8 números)")} htmlFor="pin-new">
@@ -392,13 +395,19 @@ function ParentalControl({ onSaved }: { onSaved: () => void }) {
           </Field>
         </div>
         <div className="flex items-center gap-3">
-          <Button type="submit" variant="outline" disabled={pinState === "saving" || pinForm.next.length < 4 || (hasPin && !pinForm.current)}>
+          <Button type="submit" variant="outline" disabled={pinState === "saving" || pinForm.next.length < 4 || !pinForm.current}>
             {pinState === "saving" && <Loader2 className="animate-spin" />}
             {hasPin ? t("Cambiar PIN") : t("Crear PIN")}
           </Button>
           {pinState === "done" && <span className="text-sm text-success">{t("PIN guardado")}</span>}
         </div>
-        <p className="text-xs text-muted-foreground">{t("El PIN es de la cuenta: sirve para todos los perfiles. Si lo olvidas, cámbialo con la contraseña de la cuenta.")}</p>
+        <p className="text-xs text-muted-foreground">
+          {hasPassword
+            ? t("El PIN es de la cuenta: sirve para todos los perfiles. Si lo olvidas, cámbialo con la contraseña de la cuenta.")
+            : hasPin
+              ? t("El PIN es de la cuenta: sirve para todos los perfiles. Si lo olvidas, solo se puede cambiar con la contraseña de la cuenta: créala en Cuenta (abajo).")
+              : t("Para crear el PIN hace falta la contraseña de la cuenta. Entras con Google: créala primero en Cuenta (abajo).")}
+        </p>
       </form>
 
       <PinDialog
@@ -418,6 +427,10 @@ function ParentalControl({ onSaved }: { onSaved: () => void }) {
 /** Real-Debrid key of the account: lets the app ask for downloads itself
  * and show their progress (Descargas). Saved encrypted on the server. */
 function DebridSettings() {
+  // "/settings#debrid" (e.g. from a shared-addons link): straight to this section.
+  useEffect(() => {
+    if (window.location.hash === "#debrid") document.getElementById("debrid")?.scrollIntoView({ block: "start" });
+  }, []);
   const { reload: reloadAddons } = useAddons();
   const [account, setAccount] = useState<DebridAccount | null>(null);
   const [updated, setUpdated] = useState<number | null>(null);

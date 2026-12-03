@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import addons_service, debrid, debrid_auth
+from app.adult import profile_adult_check
 from app.auth import get_current_profile, get_current_user
 from app.database import get_db
 from app.models import DebridDownload, Profile, User
@@ -192,7 +193,10 @@ def _rows(db: Session, profile: Profile) -> list[DebridDownload]:
     return list(
         db.scalars(
             select(DebridDownload)
-            .where(DebridDownload.profile_id == profile.id)
+            .where(
+                DebridDownload.profile_id == profile.id,
+                *([] if profile.adult_content else [DebridDownload.adult.is_(False)]),
+            )
             .order_by(DebridDownload.created_at.desc(), DebridDownload.id.desc())
             .limit(MAX_DOWNLOADS)
         )
@@ -201,7 +205,7 @@ def _rows(db: Session, profile: Profile) -> list[DebridDownload]:
 
 def _row(db: Session, profile: Profile, download_id: int) -> DebridDownload:
     row = db.get(DebridDownload, download_id)
-    if row is None or row.profile_id != profile.id:
+    if row is None or row.profile_id != profile.id or (row.adult and not profile.adult_content):
         raise HTTPException(status_code=404, detail="Descarga no encontrada")
     return row
 
@@ -259,6 +263,7 @@ async def start_download(
     row.episode = payload.episode
     row.episode_title = payload.episode_title
     row.source = _clean_source(payload.source)
+    row.adult = profile_adult_check(db, profile.id)(payload.meta_id, payload.name)
     db.commit()
     db.refresh(row)
     return _out(row, debrid.summary(info))

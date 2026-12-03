@@ -1,7 +1,7 @@
 import { Loader2 } from "lucide-react";
 import { MotionConfig } from "motion/react";
-import { lazy, type ReactNode } from "react";
-import { Navigate, Outlet, Route, BrowserRouter as Router, Routes } from "react-router-dom";
+import { lazy, useEffect, type ReactNode } from "react";
+import { Navigate, Outlet, Route, BrowserRouter as Router, Routes, useLocation, useNavigate } from "react-router-dom";
 import { AppLayout } from "./components/AppLayout";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ProfileProvider, useProfiles } from "./context/ProfileContext";
@@ -9,6 +9,7 @@ import { I18nProvider } from "./i18n";
 import { ThemeProvider } from "./context/ThemeContext";
 import { setAdultAllowed } from "@/lib/stremio";
 import { useTrackNavigation } from "@/lib/backNav";
+import { SHARE_PATH } from "@/lib/shareAddons";
 import { AddonsProvider } from "./hooks/useAddons";
 import { LibraryProvider } from "./hooks/useLibrary";
 import { RatingsProvider } from "./hooks/useRatings";
@@ -30,6 +31,11 @@ const Downloads = lazy(() => import("./pages/Downloads"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Tv = lazy(() => import("./pages/Tv"));
 const Legal = lazy(() => import("./pages/Legal"));
+const ImportAddons = lazy(() => import("./pages/ImportAddons"));
+
+// A shared-addons link opened before logging in (or picking a profile):
+// it opens again once that's done.
+const PENDING_SHARE = "ap_pending_share";
 
 function FullPageLoader() {
   return (
@@ -41,16 +47,31 @@ function FullPageLoader() {
 
 function RequireUser() {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <FullPageLoader />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) {
+    if (location.pathname === SHARE_PATH && location.hash) sessionStorage.setItem(PENDING_SHARE, SHARE_PATH + location.hash);
+    return <Navigate to="/login" replace />;
+  }
   return <Outlet />;
 }
 
 /** Pages that act as a profile: without one chosen, go pick it first. */
 function RequireProfile() {
   const { current, loading } = useProfiles();
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!current) return;
+    const pending = sessionStorage.getItem(PENDING_SHARE);
+    sessionStorage.removeItem(PENDING_SHARE);
+    if (pending?.startsWith(SHARE_PATH + "#")) navigate(pending, { replace: true });
+  }, [current, navigate]);
   if (loading) return <FullPageLoader />;
-  if (!current) return <Navigate to="/profiles" replace />;
+  if (!current) {
+    if (location.pathname === SHARE_PATH && location.hash) sessionStorage.setItem(PENDING_SHARE, SHARE_PATH + location.hash);
+    return <Navigate to="/profiles" replace />;
+  }
   // +18 content follows the profile; toggling it reloads the addons.
   setAdultAllowed(Boolean(current.adult_content));
   return (
@@ -106,6 +127,7 @@ export default function App() {
                   <Route path="/search" element={<Search />} />
                   <Route path="/detail/:type/:id" element={<Detail />} />
                   <Route path="/addons" element={<Addons />} />
+                  <Route path={SHARE_PATH} element={<ImportAddons />} />
                   <Route path="/history" element={<History />} />
                   <Route path="/downloads" element={<Downloads />} />
                   <Route path="/settings" element={<Settings />} />

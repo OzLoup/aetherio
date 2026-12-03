@@ -9,7 +9,7 @@ from app.ratelimit import SlidingWindow, client_ip, too_many
 from app.config import settings
 from app.database import get_db
 from app.models import Profile, User
-from app.parental import check_pin
+from app.parental import check_password, check_pin, check_pin_or_password
 from app.schemas import PasswordChange, PinSet, PinVerify, Token, UserCreate, UserLogin, UserOut, UserUpdate
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -177,16 +177,15 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
 
 @router.put("/pin", status_code=status.HTTP_204_NO_CONTENT)
 def set_pin(payload: PinSet, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Creating the first PIN takes the account password (otherwise anyone
+    using the open app could create one and turn +18 on). Changing it takes
+    the current PIN or the password. Wrong passwords count as wrong PINs."""
+    if not current_user.parental_pin_hash and not current_user.hashed_password:
+        raise HTTPException(status_code=400, detail="Primero crea una contraseña para la cuenta en Ajustes → Cuenta")
     if current_user.parental_pin_hash:
-        by_password = bool(
-            payload.password
-            and current_user.hashed_password
-            and verify_password(payload.password, current_user.hashed_password)
-        )
-        if not by_password:
-            if not payload.current_pin:
-                raise HTTPException(status_code=403, detail="El PIN actual o la contraseña no son correctos")
-            check_pin(current_user, payload.current_pin)  # 403/429 when wrong
+        check_pin_or_password(current_user, payload.current_pin, payload.password)  # 403/429 when wrong
+    else:
+        check_password(current_user, payload.password)
     current_user.parental_pin_hash = hash_password(payload.pin)
     db.commit()
 

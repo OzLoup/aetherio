@@ -1,10 +1,11 @@
-import { Loader2, Plus, Puzzle } from "lucide-react";
+import { Loader2, Plus, Puzzle, Share2 } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AddonCard } from "@/components/addons/AddonCard";
 import { CommunityAddons } from "@/components/addons/CommunityAddons";
 import { InstallAddonDialog } from "@/components/addons/InstallAddonDialog";
 import { OwnCatalogs } from "@/components/addons/OwnCatalogs";
+import { ShareAddonsDialog } from "@/components/addons/ShareAddonsDialog";
 import { Button } from "@/components/ui/button";
 import { useAddons } from "@/hooks/useAddons";
 import { t } from "@/i18n";
@@ -18,6 +19,7 @@ export default function Addons() {
   const [dialogOpen, setDialogOpen] = useState(Boolean(installParam));
   // Picked from the community directory.
   const [pickedUrl, setPickedUrl] = useState<string | undefined>();
+  const [shareOpen, setShareOpen] = useState(false);
 
   function handleDialogChange(open: boolean) {
     setDialogOpen(open);
@@ -37,10 +39,18 @@ export default function Addons() {
             {t("Los addons traen catálogos, metadatos, streams y subtítulos. El orden define la prioridad.")}
           </p>
         </div>
-        <Button size="lg" onClick={() => setDialogOpen(true)}>
-          <Plus />
-          {t("Instalar addon")}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {addons.length > 0 && (
+            <Button size="lg" variant="outline" onClick={() => setShareOpen(true)}>
+              <Share2 />
+              {t("Compartir mis addons")}
+            </Button>
+          )}
+          <Button size="lg" onClick={() => setDialogOpen(true)}>
+            <Plus />
+            {t("Instalar addon")}
+          </Button>
+        </div>
       </div>
 
       <OwnCatalogs />
@@ -83,6 +93,8 @@ export default function Addons() {
           setDialogOpen(true);
         }}
       />
+
+      <ShareAddonsDialog open={shareOpen} onOpenChange={setShareOpen} addons={addons} />
 
       <InstallAddonDialog
         open={dialogOpen}

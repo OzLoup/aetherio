@@ -1,10 +1,11 @@
 """Watch progress of the current profile (header X-Profile-Id)."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, true as sa_true, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.adult import profile_adult_check
 from app.auth import get_current_profile
 from app.database import get_db
 from app.models import Profile, WatchProgress
@@ -16,6 +17,11 @@ router = APIRouter(prefix="/progress", tags=["progress"])
 WATCHED_AT = 0.9
 # Less than this and it was just a peek: not worth a "Continuar viendo".
 MIN_POSITION = 30
+
+
+def _visible(profile: Profile):
+    """+18 titles stay out while the profile has +18 off."""
+    return WatchProgress.adult.is_(False) if not profile.adult_content else sa_true()
 
 
 def _upsert(db: Session, values: dict) -> None:
@@ -41,6 +47,7 @@ def save_progress(
             # Finished: next time it starts from the beginning.
             "position": 0 if watched else payload.position,
             "hidden": False,
+            "adult": profile_adult_check(db, profile.id)(payload.meta_id, payload.name),
         },
     )
     db.commit()
@@ -49,7 +56,9 @@ def save_progress(
 @router.get("/video/{video_id}", response_model=ProgressOut | None)
 def get_video_progress(video_id: str, profile: Profile = Depends(get_current_profile), db: Session = Depends(get_db)):
     return db.scalar(
-        select(WatchProgress).where(WatchProgress.profile_id == profile.id, WatchProgress.video_id == video_id)
+        select(WatchProgress).where(
+            WatchProgress.profile_id == profile.id, WatchProgress.video_id == video_id, _visible(profile)
+        )
     )
 
 
@@ -69,13 +78,16 @@ def delete_video_progress(video_id: str, profile: Profile = Depends(get_current_
 def get_meta_progress(meta_id: str, profile: Profile = Depends(get_current_profile), db: Session = Depends(get_db)):
     """Every episode (or the movie) of one title: watched marks + positions."""
     return db.scalars(
-        select(WatchProgress).where(WatchProgress.profile_id == profile.id, WatchProgress.meta_id == meta_id)
+        select(WatchProgress).where(
+            WatchProgress.profile_id == profile.id, WatchProgress.meta_id == meta_id, _visible(profile)
+        )
     ).all()
 
 
 @router.post("/watched", status_code=status.HTTP_204_NO_CONTENT)
 def mark_watched(payload: WatchedIn, profile: Profile = Depends(get_current_profile), db: Session = Depends(get_db)):
     """Mark one video or a whole season as watched / not watched."""
+    adult = profile_adult_check(db, profile.id)(payload.meta_id, payload.name)
     for v in payload.videos:
         _upsert(
             db,
@@ -91,6 +103,7 @@ def mark_watched(payload: WatchedIn, profile: Profile = Depends(get_current_prof
                 "episode_title": v.episode_title,
                 "watched": payload.watched,
                 "position": 0,
+                "adult": adult,
             },
         )
     db.commit()
@@ -125,7 +138,7 @@ def continue_watching(
                 WatchProgress.episode.desc().nulls_last(),
             ),
         ).label("rn"))
-        .where(WatchProgress.profile_id == profile.id)
+        .where(WatchProgress.profile_id == profile.id, _visible(profile))
         .subquery()
     )
     rows = db.scalars(
@@ -157,6 +170,7 @@ def history(
         .where(
             WatchProgress.profile_id == profile.id,
             (WatchProgress.position >= MIN_POSITION) | WatchProgress.watched.is_(True),
+            _visible(profile),
         )
         .order_by(WatchProgress.updated_at.desc())
         .limit(limit)

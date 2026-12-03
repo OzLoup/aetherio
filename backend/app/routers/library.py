@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.adult import profile_adult_check
 from app.auth import get_current_profile
 from app.database import get_db
 from app.models import LibraryItem, Profile
@@ -22,7 +23,7 @@ def _find(db: Session, profile: Profile, meta_id: str) -> LibraryItem | None:
 def list_library(profile: Profile = Depends(get_current_profile), db: Session = Depends(get_db)):
     return db.scalars(
         select(LibraryItem)
-        .where(LibraryItem.profile_id == profile.id)
+        .where(LibraryItem.profile_id == profile.id, *([] if profile.adult_content else [LibraryItem.adult.is_(False)]))
         .order_by(LibraryItem.added_at.desc(), LibraryItem.id.desc())
         .limit(MAX_ITEMS)
     ).all()
@@ -40,6 +41,7 @@ def add_to_library(
     item.name = payload.name
     item.poster = payload.poster
     item.poster_shape = payload.poster_shape
+    item.adult = profile_adult_check(db, profile.id)(meta_id, payload.name)
     db.commit()
     db.refresh(item)
     return item

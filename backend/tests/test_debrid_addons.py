@@ -16,6 +16,7 @@ def test_kind_by_manifest_id_or_host():
     assert kind("https://x.example/manifest.json", {"id": "stremio.comet.fast"}) == "comet"
     assert kind("https://torrentio.strem.fun/manifest.json", {"id": "something.else"}) is None
     assert kind("https://comet.elfhosted.com/manifest.json") == "comet"
+    assert kind("https://comet.elfhosted.com/abc/manifest.json", {"id": "comet.elfhosted.com"}) == "comet"
     assert kind("https://v3-cinemeta.strem.io/manifest.json") is None
 
 

@@ -162,7 +162,11 @@ function focusEl(el: HTMLElement, instant = false) {
 const REPEAT_MS = 90;
 let lastMove = 0;
 
-// Where the focus last was (to resume if that element disappears).
+// Presses closer than this count as "moving fast" (no smooth scrolling).
+const QUICK_MS = 400;
+
+// Where the focus last was (to resume if that element disappears), in
+// page coordinates: the page may have scrolled since.
 let lastRect: DOMRect | null = null;
 let lastPath = "";
 // Last thing focused on the page itself (not the top bar): ↓ from the
@@ -221,7 +225,8 @@ function rememberFocus(e: FocusEvent) {
     lastOutsideLayer = el;
     opener = null;
   }
-  lastRect = el.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  lastRect = new DOMRect(r.left + window.scrollX, r.top + window.scrollY, r.width, r.height);
   lastPath = location.pathname;
   if (el.closest("main")) {
     lastOnPage = el;
@@ -495,8 +500,14 @@ function onKeyDown(e: KeyboardEvent) {
   if (active && keepsArrows(active, dir)) return;
 
   e.preventDefault();
-  if (e.repeat && performance.now() - lastMove < REPEAT_MS) return;
-  lastMove = performance.now();
+  const now = performance.now();
+  // Not only e.repeat: some remotes send a held key as separate presses.
+  if (now - lastMove < REPEAT_MS) return;
+  // Quick presses (or a held key whose repeats the TV doesn't mark as such)
+  // jump without animation: each smooth scroll restarted the previous one,
+  // so the page stayed put while the focus went off screen.
+  const quick = e.repeat || now - lastMove < QUICK_MS;
+  lastMove = now;
 
   const root = scope();
   const all = boxes(root);
@@ -507,10 +518,13 @@ function onKeyDown(e: KeyboardEvent) {
     if (restoreOpener()) return;
     // The focused thing went away (the page re-rendered, a row loaded):
     // carry on from where it was instead of jumping back to the top.
-    const from = lastRect && lastPath === location.pathname ? lastRect : null;
+    const from =
+      lastRect && lastPath === location.pathname
+        ? new DOMRect(lastRect.left - window.scrollX, lastRect.top - window.scrollY, lastRect.width, lastRect.height)
+        : null;
     const resume = from ? bestIn(from, all, dir, null) ?? nearest(from, all) : null;
     const first = resume ?? firstItem(all.filter(({ el }) => isVisible(el)).map(({ el }) => el));
-    if (first) focusEl(first, e.repeat);
+    if (first) focusEl(first, quick);
     return;
   }
   // Search suggestions: a vertical list over the page; sideways would land
@@ -531,13 +545,13 @@ function onKeyDown(e: KeyboardEvent) {
   }
   if (next) next = preferSelectedTab(next, current);
   if (next) {
-    focusEl(next, e.repeat);
+    focusEl(next, quick);
   } else if (root === document && (dir === "up" || dir === "down")) {
     // Rows further down may still be loading: bring them in, but never so
     // far that the focused item leaves the screen.
     const room = dir === "down" ? currentRect.top - 80 : window.innerHeight - currentRect.bottom - 80;
     const amount = Math.min(window.innerHeight * 0.6, Math.max(0, room));
-    if (amount > 0) window.scrollBy({ top: (dir === "down" ? 1 : -1) * amount, behavior: e.repeat ? "auto" : "smooth" });
+    if (amount > 0) window.scrollBy({ top: (dir === "down" ? 1 : -1) * amount, behavior: quick ? "auto" : "smooth" });
   }
 }
 

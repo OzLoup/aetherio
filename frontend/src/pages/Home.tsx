@@ -1,5 +1,6 @@
 import { Loader2 } from "lucide-react";
 import { CatalogRow } from "@/components/catalog/CatalogRow";
+import { CatalogTiles } from "@/components/catalog/CatalogTiles";
 import { MyListRow } from "@/components/catalog/MyListRow";
 import { ForYouRow } from "@/components/catalog/ForYouRow";
 import { ContinueWatching } from "@/components/catalog/ContinueWatching";
@@ -9,10 +10,11 @@ import { SuggestedAddons } from "@/components/catalog/SuggestedAddons";
 import { useAddons } from "@/hooks/useAddons";
 import { catalogTitle } from "@/lib/labels";
 import { discoverHref } from "@/lib/routes";
+import { homeLayout } from "@/lib/homeLayout";
 import { browsableCatalogs } from "@/lib/stremio";
 
-
-/** One row per browsable catalog of every enabled addon, in addon priority order. */
+/** Personal rows, the first few catalogs as rows, then a tile per catalog
+ * group (lib/homeLayout.ts), in addon priority order. */
 export default function Home() {
   const { active, loading } = useAddons();
   const rows = active.flatMap((addon) =>
@@ -30,6 +32,7 @@ export default function Home() {
     );
   }
   if (rows.length === 0) return <SuggestedAddons />;
+  const layout = homeLayout(rows);
   // Hero: Cinemeta's "Popular" movies, else our "Tendencias" (works without
   // Cinemeta), else the first movie catalog, else the first row.
   const movies = rows.filter((r) => r.catalog.type === "movie");
@@ -51,7 +54,7 @@ export default function Home() {
       <ScrollReveal>
         <ForYouRow />
       </ScrollReveal>
-      {rows.map(({ addon, catalog }) => (
+      {layout.rows.map(({ addon, catalog }) => (
         <ScrollReveal key={`${addon.id}|${catalog.type}|${catalog.id}`}>
         <CatalogRow
           key={`${addon.id}|${catalog.type}|${catalog.id}`}
@@ -64,6 +67,7 @@ export default function Home() {
         />
         </ScrollReveal>
       ))}
+      <CatalogTiles groups={layout.groups} />
     </div>
   );
 }

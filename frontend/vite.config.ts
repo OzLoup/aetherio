@@ -12,6 +12,11 @@ export default defineConfig({
     },
   },
   build: {
+    // TV boxes keep old WebViews (Chrome 101 on BlueStacks, often older on
+    // TVs): Tailwind 4 writes `@media (width >= 40rem)`, unknown before
+    // Chrome 104, so every sm:/lg: style was dropped and TVs got the phone
+    // layout. Lowered to min-width (and other newer CSS) for them.
+    cssTarget: ['chrome87', 'safari14', 'firefox90'],
     rolldownOptions: {
       output: {
         // Libraries in their own files: they rarely change, so after a

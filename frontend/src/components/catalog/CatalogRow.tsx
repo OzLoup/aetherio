@@ -8,7 +8,8 @@ import { CARD_WIDTH, PosterCard, PosterSkeleton } from "./PosterCard";
 import { remoteMode } from "@/lib/spatialNav";
 import { t } from "@/i18n";
 
-const ROW_LIMIT = 24;
+// Short rows: the rest is a "Ver todo" away (long rows were slow to walk with a remote).
+const ROW_LIMIT = 15;
 const ARROW =
   "hidden size-7 items-center justify-center rounded-md text-foreground transition-colors hover:bg-muted disabled:opacity-30 sm:inline-flex";
 
@@ -144,7 +145,7 @@ export function CatalogRow({ title, subtitle, addon, type, catalogId, extra, see
                 </div>
               ))
             : null}
-          {items && remote && seeAllHref && items.length > 0 && (
+          {items && seeAllHref && items.length > 0 && (
             <div data-blossom-slide data-see-all className={`${CARD_WIDTH[shape]} shrink-0 snap-start`}>
               <Link
                 to={seeAllHref}

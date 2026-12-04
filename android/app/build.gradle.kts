@@ -19,8 +19,8 @@ android {
         applicationId = "com.aetherio.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.0.7"
+        versionCode = 22
+        versionName = "1.0.8"
         buildConfigField("String", "WEB_URL", "\"$webUrl\"")
         buildConfigField("boolean", "WEB_DEBUG", "$webDebug")
     }

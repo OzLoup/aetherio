@@ -116,7 +116,7 @@ export default function Discover() {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="f-type">{t("Tipo")}</Label>
-          <NativeSelect id="f-type" value={type} onChange={(e) => setFilter({ type: e.target.value, addon: "", catalog: "", genre: "" })}>
+          <NativeSelect id="f-type" value={type} onChange={(e) => setFilter({ type: e.target.value, genre: "" })}>
             {types.map((item) => (
               <option key={item} value={item}>
                 {typeLabel(item)}

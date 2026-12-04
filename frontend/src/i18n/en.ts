@@ -697,4 +697,6 @@ export const en: Record<string, string> = {
   "Para crear el PIN hace falta la contraseña de la cuenta. Entras con Google: créala primero en Cuenta (abajo).": "Creating the PIN takes the account password. You sign in with Google: create one first in Account (below).",
   "Primero crea una contraseña para la cuenta en Ajustes → Cuenta": "First create a password for the account in Settings → Account",
   "La contraseña no es correcta": "The password is not correct",
+  // --- home tiles ---
+  "Explorar catálogos": "Browse catalogs",
 };

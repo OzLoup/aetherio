@@ -4,6 +4,7 @@ import './index.css'
 import '@blossom-carousel/react/style.css'
 import App from './App.tsx'
 import { android } from './lib/android'
+import { installLegacyColors } from './lib/legacyColors'
 import { installSpatialNavigation } from './lib/spatialNav'
 
 // Android app (TV boxes): move with the remote's arrows. Anywhere else,
@@ -18,6 +19,8 @@ function remoteWanted() {
   }
 }
 if (android || remoteWanted()) installSpatialNavigation()
+// Old WebViews (TV boxes): theme colors in rgb.
+installLegacyColors()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

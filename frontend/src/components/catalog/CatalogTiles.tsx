@@ -1,4 +1,3 @@
-import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { CatalogGroup } from "@/lib/homeLayout";
@@ -9,20 +8,12 @@ import { t } from "@/i18n";
 
 type TileAddon = AddonRef & { id: number };
 
-// The chart palette (index.css): a stable color per name.
-const COLORS = 8;
-function colorOf(name: string) {
-  let h = 0;
-  for (const ch of name.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return `var(--series-${(h % COLORS) + 1})`;
-}
-
 // Fanned like a hand of cards: left, right, then the front one in the
 // middle. Plain `transform` (Tailwind's rotate-/translate- use the separate
 // CSS properties, unknown to old TV WebViews).
 const FAN: { className: string; transform: string }[] = [
-  { className: "left-1/2 z-0", transform: "translateX(-118%) translateY(6%) rotate(-12deg)" },
-  { className: "left-1/2 z-0", transform: "translateX(18%) translateY(6%) rotate(12deg)" },
+  { className: "left-1/2 z-0", transform: "translateX(-112%) translateY(5%) rotate(-10deg)" },
+  { className: "left-1/2 z-0", transform: "translateX(12%) translateY(5%) rotate(10deg)" },
   { className: "left-1/2 z-10", transform: "translateX(-50%)" },
 ];
 
@@ -59,35 +50,46 @@ function useTilePosters(group: CatalogGroup<TileAddon>) {
 function Tile({ group, showAddon }: { group: CatalogGroup<TileAddon>; showAddon: boolean }) {
   const { ref, posters } = useTilePosters(group);
   const first = group.entries[0].catalog;
-  const color = colorOf(group.name);
+  // Grey cards in the same fan while the posters load (or if there are none).
+  const cards: (string | null)[] = posters.length ? posters : [null, null, null];
   return (
     <Link
       ref={ref}
       to={discoverHref(group.addon.id, first.type, first.id)}
-      className="group relative flex aspect-[16/10] flex-col justify-end overflow-hidden rounded-xl border border-border p-4 transition-transform hover:scale-[1.02] focus-visible:scale-[1.04] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring"
-      style={{ backgroundColor: color }}
+      className="group flex flex-col items-center gap-2 rounded-xl p-2 outline-none focus-visible:ring-4 focus-visible:ring-ring"
     >
-      {/* Darkened toward the bottom for the text (no color-mix: old TV WebViews lack it). */}
-      <span aria-hidden className="absolute inset-0" style={{ background: "linear-gradient(160deg, rgba(0,0,0,.05), rgba(0,0,0,.45) 55%, rgba(0,0,0,.85))" }} />
-      <span aria-hidden className="absolute inset-x-0 top-3 bottom-[4.75rem]">
-        {posters.map((src, i) => (
-          <img
-            key={src}
-            src={src}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            className={`absolute top-0 aspect-[2/3] h-full rounded-md object-cover shadow-xl ring-1 ring-black/30 ${FAN[i].className}`}
-            style={{ transform: FAN[i].transform }}
-          />
-        ))}
+      {/* Just the posters, fanned; they rise a little on hover/focus. */}
+      <span
+        aria-hidden
+        className="relative block aspect-[16/9] w-full transition-transform duration-300 group-hover:[transform:translateY(-4px)_scale(1.03)] group-focus-visible:[transform:translateY(-6px)_scale(1.05)]"
+      >
+        {cards.map((src, i) =>
+          src ? (
+            <img
+              key={src}
+              src={src}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className={`absolute top-[4%] aspect-[2/3] h-[84%] rounded-md object-cover shadow-xl shadow-black/40 ring-1 ring-black/20 ${FAN[i].className}`}
+              style={{ transform: FAN[i].transform }}
+            />
+          ) : (
+            <span
+              key={i}
+              className={`absolute top-[4%] aspect-[2/3] h-[84%] rounded-md bg-muted shadow-md ${FAN[i].className}`}
+              style={{ transform: FAN[i].transform }}
+            />
+          ),
+        )}
       </span>
-      <span className="relative line-clamp-1 text-lg font-bold leading-tight text-white drop-shadow sm:text-xl">{group.name}</span>
-      <span className="relative truncate text-xs text-white/80">
-        {[...new Set(group.entries.map((e) => typeLabel(e.catalog.type)))].join(" · ")}
-        {showAddon ? ` · ${group.addon.manifest.name}` : ""}
+      <span className="flex max-w-full flex-col items-center text-center">
+        <span className="line-clamp-1 text-base font-semibold group-hover:text-primary group-focus-visible:text-primary sm:text-lg">{group.name}</span>
+        <span className="truncate text-xs text-muted-foreground">
+          {[...new Set(group.entries.map((e) => typeLabel(e.catalog.type)))].join(" · ")}
+          {showAddon ? ` · ${group.addon.manifest.name}` : ""}
+        </span>
       </span>
-      <ChevronRight className="absolute bottom-4 right-3 size-5 text-white/70 transition-transform group-hover:translate-x-0.5 group-focus-visible:translate-x-0.5" />
     </Link>
   );
 }
@@ -100,7 +102,7 @@ export function CatalogTiles<A extends TileAddon>({ groups }: { groups: CatalogG
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold">{t("Explorar catálogos")}</h2>
-      <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
+      <ul className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
         {groups.map((g) => (
           <li key={g.key}>
             <Tile group={g as CatalogGroup<TileAddon>} showAddon={severalAddons} />

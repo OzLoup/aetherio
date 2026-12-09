@@ -40,6 +40,8 @@ export function useDesktopSource({ enabled, url, headers, language, startAt }: O
   const [offset, setOffset] = useState(0);
   const [videoMode, setVideoMode] = useState<"copy" | "h264">("copy");
   const [attempt, setAttempt] = useState(0);
+  // Bumped to restart ffmpeg at the same point (a dropped connection).
+  const [restarts, setRestarts] = useState(0);
   const headersKey = JSON.stringify(headers ?? {});
   const startRef = useRef(startAt);
 
@@ -105,6 +107,17 @@ export function useDesktopSource({ enabled, url, headers, language, startAt }: O
     [info, url, headersKey, videoMode],
   );
 
+  /** The connection dropped: start the local server's stream again at `t`
+   * (even when it's the same keyframe as now). */
+  const restartAt = useCallback(
+    async (t: number) => {
+      const target = Math.max(0, info?.duration ? Math.min(t, info.duration - 1) : t);
+      setOffset(videoMode === "h264" ? target : await seekpoint(url, JSON.parse(headersKey), target));
+      setRestarts((n) => n + 1);
+    },
+    [info, url, headersKey, videoMode],
+  );
+
   /** Switch audio track (keeps the current minute). */
   const selectAudio = useCallback(
     async (order: number, at: number) => {
@@ -137,7 +150,7 @@ export function useDesktopSource({ enabled, url, headers, language, startAt }: O
   // Couldn't analyze the file (e.g. an HLS playlist): just play it.
   if (status === "error") srcUrl = url;
   if (status === "ready") {
-    srcUrl = server ? streamUrl(url, h, { audio, start: offset, videoCodec: info?.video?.codec, videoMode }) : url;
+    srcUrl = server ? streamUrl(url, h, { audio, start: offset, videoCodec: info?.video?.codec, videoMode, restart: restarts }) : url;
   }
 
   return {
@@ -152,6 +165,7 @@ export function useDesktopSource({ enabled, url, headers, language, startAt }: O
     audio,
     videoMode,
     seekTo,
+    restartAt,
     selectAudio,
     forceServer,
     reencodeVideo,

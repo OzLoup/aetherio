@@ -36,7 +36,8 @@ export function ShareAddonsDialog({
     }
   }, [open, defaults]);
 
-  const chosen = rows.filter((r) => picked.has(r.addon.id));
+  // Addons whose URL may carry the owner's keys never go in the link.
+  const chosen = rows.filter((r) => picked.has(r.addon.id) && !r.personal);
   const link = useMemo(
     () =>
       shareLink(
@@ -88,17 +89,26 @@ export function ShareAddonsDialog({
             const on = picked.has(r.addon.id);
             return (
               <li key={r.addon.id}>
-                <label className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-muted focus-within:bg-muted">
+                <label
+                  className={`flex items-start gap-3 rounded-lg p-2 ${r.personal ? "opacity-70" : "cursor-pointer hover:bg-muted focus-within:bg-muted"}`}
+                >
                   <input
                     type="checkbox"
-                    checked={on}
+                    checked={on && !r.personal}
+                    disabled={r.personal}
                     onChange={() => toggle(r.addon.id)}
                     className="mt-3 size-4 shrink-0 accent-[var(--primary)]"
                   />
                   <AddonLogo src={r.addon.manifest.logo} name={r.addon.manifest.name} />
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className="font-medium">{r.addon.manifest.name}</span>
-                    {r.keyRemoved && (
+                    {r.settingsDropped && (
+                      <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <KeyRound className="size-3.5 shrink-0" />
+                        {t("Su configuración va cifrada: se comparte sin ella ni tu clave. Quien lo instale usará su propia clave.")}
+                      </span>
+                    )}
+                    {r.keyRemoved && !r.settingsDropped && (
                       <span className="flex items-center gap-1 text-xs text-muted-foreground">
                         <KeyRound className="size-3.5 shrink-0" />
                         {t("Sin tu clave del debrid: usará la de quien lo instale.")}
@@ -107,7 +117,7 @@ export function ShareAddonsDialog({
                     {r.personal && (
                       <span className="flex items-start gap-1 text-xs text-warning">
                         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                        {t("Su URL lleva una configuración que puede incluir claves o datos tuyos. Inclúyelo solo si sabes que no.")}
+                        {t("No se puede compartir: su URL lleva una configuración que puede incluir tus claves. Quien lo quiera debe instalarlo desde la página del addon.")}
                       </span>
                     )}
                     {r.addon.adult && <span className="text-xs text-muted-foreground">{t("+18: solo se instala en perfiles que lo permitan.")}</span>}

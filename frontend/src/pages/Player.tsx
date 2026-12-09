@@ -4,6 +4,7 @@ import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
 import { useLeaveFlow } from "@/lib/backNav";
 import { CastDevicePicker, CastHelp, CastingOverlay } from "@/components/player/CastPanels";
 import { BarButton, ControlBar } from "@/components/player/ControlBar";
+import { previewSource } from "@/lib/barPreview";
 import { DebridProgress } from "@/components/player/DebridProgress";
 import { Button } from "@/components/ui/button";
 import { useProfiles } from "@/context/ProfileContext";
@@ -47,6 +48,20 @@ interface NativeAudioTrack {
 type AudioTrackList = ArrayLike<NativeAudioTrack> & { length: number };
 
 /** "+1.5 s después" / "0.5 s antes" / "sin ajuste". */
+// A dropped connection is retried after these waits (~30 s in all) within
+// RECONNECT_WINDOW_MS, and waiting this long without data counts as one.
+const RECONNECT_DELAYS_MS = [2_000, 4_000, 8_000, 15_000];
+const RECONNECT_WINDOW_MS = 3 * 60_000;
+const STALL_RECONNECT_MS = 20_000;
+
+/** Is second `t` of the current source already downloaded? */
+function isBuffered(video: HTMLVideoElement, t: number) {
+  for (let i = 0; i < video.buffered.length; i++) {
+    if (t >= video.buffered.start(i) && t <= video.buffered.end(i) - 0.5) return true;
+  }
+  return false;
+}
+
 function syncLabel(offset: number) {
   if (!offset) return t("sin ajuste");
   const n = Math.abs(offset).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -226,6 +241,11 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
 
   // HLS: by URL, or what the desktop app's analysis found (some addons'
   // links don't end in .m3u8).
+  const isHlsSourceForPreview = /\.m3u8(\?|$)/i.test(url);
+  const barPreview = useMemo(
+    () => previewSource(url, proxyHeaders, { hls: isHlsSourceForPreview }),
+    [url, proxyHeaders, isHlsSourceForPreview],
+  );
   const isHlsSource = Boolean(
     srcUrl && (/\.m3u8(\?|$)/i.test(srcUrl) || (desk.server === false && /hls|applehttp/.test(desk.info?.container ?? ""))),
   );
@@ -459,10 +479,17 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
     // Seconds actually played, not the position: after a language switch we
     // jump straight to minute N and the decoder needs a moment to catch up.
     let played = 0;
+    // Seconds played since this source loaded (not reset by the checks).
+    let watched = 0;
     let last = video.currentTime;
     const shown = () => video.currentTime + (deskRef.current.server ? deskRef.current.offset : 0);
     const onError = () => {
       const d = deskRef.current;
+      const code = video.error?.code;
+      // It had been playing fine: not a format problem but a dropped
+      // connection (the debrid's server hiccuped). Pick up where it was.
+      // (Chrome reports a failed read mid-file as "not supported" too.)
+      if ((watched >= 10 || reconnectingRef.current) && reconnectRef.current(shown())) return;
       // App: the original didn't play → go through the local server.
       if (d.active && d.status === "ready" && !d.server) {
         d.forceServer(video.currentTime);
@@ -476,7 +503,6 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
         d.reencodeVideo(shown());
         return;
       }
-      const code = video.error?.code;
       setFatal(
         code === 4
           ? mediaSupport().ios
@@ -488,7 +514,10 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
     const onTime = () => {
       const delta = video.currentTime - last;
       last = video.currentTime;
-      if (delta > 0 && delta < 1.5) played += delta; // ignore seeks
+      if (delta > 0 && delta < 1.5) {
+        played += delta; // ignore seeks
+        watched += delta;
+      }
       if (checked || played < 4) return;
       checked = true;
       const d = deskRef.current;
@@ -563,11 +592,16 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
         );
       }
     };
+    const onLoadStart = () => {
+      watched = 0;
+    };
     video.addEventListener("error", onError);
+    video.addEventListener("loadstart", onLoadStart);
     video.addEventListener("timeupdate", onTime);
     video.addEventListener("loadedmetadata", onMeta);
     return () => {
       video.removeEventListener("error", onError);
+      video.removeEventListener("loadstart", onLoadStart);
       video.removeEventListener("timeupdate", onTime);
       video.removeEventListener("loadedmetadata", onMeta);
     };
@@ -612,6 +646,81 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
   const [slowPrompt, setSlowPrompt] = useState(false);
   const slowDismissed = useRef(false);
   const lighterRef = useRef(lighter);
+  // --- dropped connections: pick up again at the same second ---
+  // The video comes straight from the debrid's servers; when one drops the
+  // connection mid-episode the browser reports an error (or waits forever,
+  // or the local server's stream just ends). A few tries, waiting longer each time.
+  const [reconnecting, setReconnecting] = useState(false);
+  const reconnectRef = useRef<(at: number) => boolean>(() => false);
+  // True from a drop until the video plays again (a retry failing counts as
+  // another try, at the same second).
+  const reconnectingRef = useRef(false);
+  const cutShortRef = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    let attempts: number[] = [];
+    let stallTimer: number | undefined;
+    let retryTimer: number | undefined;
+    let target = 0;
+    const shown = () => video.currentTime + (deskRef.current.server ? deskRef.current.offset : 0);
+    const reconnect = (at: number) => {
+      // Already retrying: the reloaded video says 0, keep the first point.
+      if (reconnectingRef.current) at = target;
+      else target = at;
+      const now = Date.now();
+      attempts = attempts.filter((item) => now - item < RECONNECT_WINDOW_MS);
+      // hls.js retries by itself.
+      if (attempts.length >= RECONNECT_DELAYS_MS.length || hlsRef.current) return false;
+      const delay = RECONNECT_DELAYS_MS[attempts.length];
+      attempts.push(now);
+      console.info("[player] connection dropped, reconnecting at", Math.round(at), "in", delay, "ms");
+      reconnectingRef.current = true;
+      setReconnecting(true);
+      window.clearTimeout(retryTimer);
+      retryTimer = window.setTimeout(() => {
+        const d = deskRef.current;
+        if (d.active && d.server) {
+          void d.restartAt(at);
+        } else {
+          resumeAt.current = at;
+          video.load();
+          video.play().catch(() => {});
+        }
+      }, delay);
+      return true;
+    };
+    reconnectRef.current = reconnect;
+    // The local server's stream ended well before the episode did.
+    cutShortRef.current = () => {
+      const d = deskRef.current;
+      return Boolean(d.active && d.server && d.duration && shown() < d.duration - 30 && reconnect(shown()));
+    };
+    const onWaiting = () => {
+      window.clearTimeout(stallTimer);
+      stallTimer = window.setTimeout(() => {
+        if (!video.paused && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) reconnect(shown());
+      }, STALL_RECONNECT_MS);
+    };
+    const onPlaying = () => {
+      window.clearTimeout(stallTimer);
+      reconnectingRef.current = false;
+      setReconnecting(false);
+    };
+    const onPause = () => window.clearTimeout(stallTimer);
+    video.addEventListener("waiting", onWaiting);
+    video.addEventListener("playing", onPlaying);
+    video.addEventListener("pause", onPause);
+    return () => {
+      window.clearTimeout(stallTimer);
+      window.clearTimeout(retryTimer);
+      video.removeEventListener("waiting", onWaiting);
+      video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("pause", onPause);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const hlsLevelsRef = useRef(hlsLevels);
   useEffect(() => {
     hlsLevelsRef.current = hlsLevels;
@@ -720,6 +829,13 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
 
   function seek(seconds: number) {
     if (desk.server) {
+      // Already loaded (most ±10 s): move within it, no ffmpeg restart.
+      const video = videoRef.current;
+      const local = seconds - desk.offset;
+      if (video && local >= 0 && isBuffered(video, local)) {
+        video.currentTime = local;
+        return;
+      }
       desk.seekTo(seconds);
       return;
     }
@@ -875,6 +991,7 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
           setEnded(false);
         }}
         onEnded={() => {
+          if (cutShortRef.current()) return;
           progressSaver.saveNow();
           setEnded(true);
         }}
@@ -902,9 +1019,10 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
         </button>
       )}
 
-      {(playback.waiting || desk.status === "probing") && !downloading && !fatal && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      {(playback.waiting || desk.status === "probing" || reconnecting) && !downloading && !fatal && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
           <Loader2 className="size-12 animate-spin text-white/80" />
+          {reconnecting && <span className="rounded-md bg-black/60 px-3 py-1 text-sm text-white">{t("Reconectando…")}</span>}
         </div>
       )}
 
@@ -947,11 +1065,11 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
       )}
 
       <ControlBar
+        preview={remote ? null : barPreview}
         playback={playback}
         visible={chromeVisible || Boolean(menu)}
         onTogglePlay={togglePlay}
         onSeek={seek}
-        onSkip={(d) => seek(playback.currentTime + d)}
         onVolume={(v) => {
           const video = videoRef.current;
           if (!video) return;

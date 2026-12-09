@@ -25,16 +25,20 @@ const TORRENTIO_KEYS = new Set(["realdebrid", "premiumize", "alldebrid", "debrid
 // Any other setting whose name says it's a secret.
 const SECRET_NAME = /key|token|pass|secret/i;
 
-export type AddonKind = "torrentio" | "comet" | null;
+export type AddonKind = "torrentio" | "comet" | "peerflix" | null;
+
+const PEERFLIX_ENCRYPTED = "enc_";
 
 /** Same rule as the backend (app/debrid_addons.py). */
 export function addonKind(url: string, manifest?: Pick<Manifest, "id">): AddonKind {
   if (manifest?.id === "com.stremio.torrentio.addon") return "torrentio";
   if (manifest?.id === "stremio.comet.fast" || manifest?.id === "comet.elfhosted.com") return "comet";
+  if (manifest?.id === "com.keopps.peerflix") return "peerflix";
   if (manifest?.id) return null;
   const host = hostOf(url);
   if (host.includes("torrentio")) return "torrentio";
   if (host.includes("comet")) return "comet";
+  if (host.includes("peerflix")) return "peerflix";
   return null;
 }
 
@@ -54,15 +58,17 @@ function split(url: string) {
   return { parsed, segments };
 }
 
-/** By hand: URL's pathname setter would turn Torrentio's "|" into "%7C". */
+/** By hand: URL's pathname setter would turn Torrentio's "|" into "%7C".
+ * The query string is dropped: these addons don't use one, and it could
+ * carry a key. */
 function join(parsed: URL, segments: string[]) {
-  return `${parsed.origin}/${[...segments, "manifest.json"].join("/")}${parsed.search}`;
+  return `${parsed.origin}/${[...segments, "manifest.json"].join("/")}`;
 }
 
 function withoutTorrentioKeys(url: string) {
   const { parsed, segments } = split(url);
   const last = segments.length ? decodeURIComponent(segments[segments.length - 1]) : "";
-  if (!last.includes("=")) return url;
+  if (!last.includes("=")) return join(parsed, segments);
   segments.pop();
   const kept = last.split("|").filter((item) => {
     const name = item.split("=")[0];
@@ -98,10 +104,12 @@ function encodeCometConfig(config: Record<string, unknown>) {
 function withoutCometKeys(url: string) {
   const { parsed, segments } = split(url);
   const config = segments.length ? decodeBase64Json(segments[segments.length - 1]) : null;
-  if (!config) return url;
+  if (!config) return join(parsed, segments);
   const clean: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(config)) {
     if (name === "debridServices" || (SECRET_NAME.test(name) && name !== "debridService")) continue;
+    // A key under a name we don't know: any long token-like text.
+    if (name !== "debridService" && typeof value === "string" && looksLikeToken(value)) continue;
     clean[name] = value;
   }
   clean.debridServices = [];
@@ -115,28 +123,44 @@ function withoutCometKeys(url: string) {
   return join(parsed, segments);
 }
 
+/** Text that may be a key or token: long, or letters mixed with digits. */
+function looksLikeToken(text: string) {
+  return !/\s/.test(text) && (text.length >= 24 || (text.length >= 8 && /[a-z]/i.test(text) && /\d/.test(text)));
+}
+
 /** Looks like a personal configuration: a query string, or a path segment
- * with settings (k=v, |) or a long token (base64, hex, ids). */
+ * with settings (k=v, |) or something token-like (base64, hex, ids, keys). */
 function hasConfig(url: string) {
   const { parsed, segments } = split(url);
   if (parsed.search || parsed.username || parsed.password) return true;
-  return segments.some((s) => /[=|]/.test(decodeURIComponent(s)) || s.length >= 24);
+  return segments.some((s) => /[=|]/.test(decodeURIComponent(s)) || looksLikeToken(s));
 }
 
 export interface Shareable {
   /** URL to share; null = it can't be shared safely. */
   url: string | null;
-  /** Torrentio/Comet: the debrid key was taken out. */
+  /** Torrentio/Comet/Peerflix: the debrid key was taken out. */
   keyRemoved: boolean;
-  /** Has settings of its own that may hold keys or personal data. */
+  /** Peerflix with its settings encrypted: shared plain, without them. */
+  settingsDropped?: boolean;
+  /** Has settings of its own that may hold keys or personal data: it can't
+   * be shared (whoever wants it installs it from the addon's own page). */
   personal: boolean;
 }
 
 export function shareable(url: string, manifest?: Pick<Manifest, "id">): Shareable {
   try {
     const kind = addonKind(url, manifest);
+    if (kind === "peerflix") {
+      const { parsed, segments } = split(url);
+      // Encrypted by Peerflix's page: nobody can read what's inside (the key
+      // included), so it goes as a plain Peerflix.
+      if (segments.some((s) => s.startsWith(PEERFLIX_ENCRYPTED))) {
+        return { url: join(parsed, []), keyRemoved: true, settingsDropped: true, personal: false };
+      }
+    }
     if (kind) {
-      const clean = kind === "torrentio" ? withoutTorrentioKeys(url) : withoutCometKeys(url);
+      const clean = kind === "comet" ? withoutCometKeys(url) : withoutTorrentioKeys(url);
       return { url: clean, keyRemoved: clean !== url, personal: false };
     }
     // The app's own catalogs (/stremio/tmdb/MX/…): nothing personal.

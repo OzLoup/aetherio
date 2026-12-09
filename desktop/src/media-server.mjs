@@ -10,6 +10,7 @@
  *               start on one, so the player seeks there to keep its clock
  *               (and subtitles) exact
  *  - /subtitle  a subtitle track embedded in the file, as WebVTT
+ *  - /thumb     a small JPEG of the frame at ?at= seconds (progress bar preview)
  * Requests carry the addon's headers if it needs any (proxyHeaders).
  * Every request needs ?t=<token> so other local pages can't use it.
  */
@@ -119,8 +120,16 @@ export function streamArgs({ url, headers, audio = 0, start = 0, videoMode = "co
   const args = ["-hide_banner", "-loglevel", "error", "-nostdin"];
   const h = headerArg(headers);
   if (h) args.push("-headers", h);
-  // Reconnect on dropped connections (debrid/CDN hiccups).
-  args.push("-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5");
+  // Reconnect on dropped connections and the debrid's passing 5xx errors
+  // (up to ~30 s); a connection that hangs counts as dropped after 30 s.
+  args.push(
+    "-reconnect", "1",
+    "-reconnect_streamed", "1",
+    "-reconnect_on_network_error", "1",
+    "-reconnect_on_http_error", "5xx",
+    "-reconnect_delay_max", "30",
+    "-rw_timeout", "30000000",
+  );
   if (start > 0) {
     // Copied video can only start on a keyframe (K <= start). By default
     // ffmpeg still trims the converted audio to exactly `start`, so audio
@@ -150,6 +159,20 @@ export function streamArgs({ url, headers, audio = 0, start = 0, videoMode = "co
   }
   return args;
 }
+
+/** One small JPEG of the frame at `at` seconds (the keyframe there: fast). */
+export function thumbArgs({ url, headers, at = 0, width = 320 }) {
+  const args = ["-hide_banner", "-loglevel", "error", "-nostdin"];
+  const h = headerArg(headers);
+  if (h) args.push("-headers", h);
+  args.push("-rw_timeout", "15000000", ...PROTOCOLS);
+  if (at > 0) args.push("-ss", String(at));
+  args.push("-i", url, "-frames:v", "1", "-an", "-sn", "-vf", `scale=${width}:-2`, "-q:v", "6", "-f", "image2", "-c:v", "mjpeg", "pipe:1");
+  return args;
+}
+
+// Thumbnails already made (the bar asks for the same ones again and again).
+const THUMB_CACHE_MAX = 300;
 
 export function startMediaServer({ ffmpegPath, ffprobePath, log = console }) {
   const token = randomBytes(18).toString("base64url");
@@ -250,6 +273,33 @@ export function startMediaServer({ ffmpegPath, ffprobePath, log = console }) {
     });
   }
 
+  const thumbs = new Map();
+
+  /** /thumb: run ffmpeg to the end, keep the JPEG, answer with it. */
+  function thumb(req, res, url, headers, at) {
+    const key = `${url}|${at}`;
+    const send = (jpeg) => {
+      res.writeHead(200, { "Content-Type": "image/jpeg", "Access-Control-Allow-Origin": "*", "Cache-Control": "max-age=3600" });
+      res.end(jpeg);
+    };
+    const cached = thumbs.get(key);
+    if (cached) return send(cached);
+    const p = track(spawn(ffmpegPath, thumbArgs({ url, headers, at })));
+    const chunks = [];
+    p.stdout.on("data", (d) => chunks.push(d));
+    req.on("close", () => {
+      if (!res.writableEnded) p.kill("SIGKILL");
+    });
+    p.on("close", () => {
+      if (res.writableEnded || res.destroyed) return;
+      const jpeg = Buffer.concat(chunks);
+      if (!jpeg.length) return sendJson(res, 502, { error: "no frame" });
+      thumbs.set(key, jpeg);
+      if (thumbs.size > THUMB_CACHE_MAX) thumbs.delete(thumbs.keys().next().value);
+      send(jpeg);
+    });
+  }
+
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, "http://127.0.0.1");
     if (req.method === "OPTIONS") {
@@ -280,6 +330,10 @@ export function startMediaServer({ ffmpegPath, ffprobePath, log = console }) {
           videoCodec: u.searchParams.get("vc") ?? undefined,
         });
         return pipeFfmpeg(req, res, args, "video/mp4");
+      }
+      if (u.pathname === "/thumb") {
+        const at = Math.max(0, Math.round(Number(u.searchParams.get("at") ?? 0) || 0));
+        return thumb(req, res, url, headers, at);
       }
       if (u.pathname === "/subtitle") {
         const s = Number(u.searchParams.get("s") ?? 0) || 0;

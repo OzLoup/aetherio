@@ -39,6 +39,28 @@ describe("shareable", () => {
     expect(shareable("https://example.com/eyJhcGlLZXkiOiJYWFhYWFhYWCJ9/manifest.json").personal).toBe(true);
     expect(shareable("https://example.com/lang=es/manifest.json").personal).toBe(true);
     expect(shareable("https://example.com/manifest.json?token=1").personal).toBe(true);
+    // Short keys and ids in the path too.
+    expect(shareable("https://example.com/ABCDEFKEY123/manifest.json").personal).toBe(true);
+    expect(shareable("https://example.com/stremio/123e4567-e89b-12d3-a456-426614174000/manifest.json").personal).toBe(true);
+    expect(shareable("https://example.com/catalog/movies/manifest.json").personal).toBe(false);
+  });
+
+  it("never keeps a query string on debrid addons", () => {
+    const r = shareable("https://torrentio.strem.fun/manifest.json?realdebrid=SECRET123");
+    expect(r.url).toBe("https://torrentio.strem.fun/manifest.json");
+  });
+
+  it("drops token-like values under unknown names in Comet", () => {
+    const config = cometConfig(shareable(comet({ debridService: "realdebrid", rdApi: "ABCDEFKEY123", languages: ["es"] })).url!);
+    expect(config.rdApi).toBeUndefined();
+    expect(config.languages).toEqual(["es"]);
+  });
+
+  it("Peerflix: key out of the plain form; the encrypted form goes plain", () => {
+    const plain = shareable("https://addon.peerflix.mov/language=es-419|realdebrid=SECRET123/manifest.json", { id: "com.keopps.peerflix" });
+    expect(plain).toEqual({ url: "https://addon.peerflix.mov/language=es-419/manifest.json", keyRemoved: true, personal: false });
+    const enc = shareable("https://addon.peerflix.mov/enc_BIVe0j6BnJoGUH2Y0PTaK51qds-p-SvxvKp8Q3e2IIj9MA8/manifest.json", { id: "com.keopps.peerflix" });
+    expect(enc).toEqual({ url: "https://addon.peerflix.mov/manifest.json", keyRemoved: true, settingsDropped: true, personal: false });
   });
 });
 

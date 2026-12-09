@@ -21,4 +21,5 @@
     <string name="sync_speed_faster">Velocidad: 23.976 → 25 fps</string>
     <string name="sync_reset">Restablecer</string>
     <string name="sync_done">Listo</string>
+    <string name="reconnecting">Se cortó la conexión. Reconectando…</string>
 </resources>

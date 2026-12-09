@@ -1,6 +1,8 @@
 import { Pause, Play, RotateCcw, RotateCw, Volume1, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { Playback } from "@/hooks/usePlayback";
+import type { PreviewSource } from "@/lib/barPreview";
+import { BarPreview } from "./BarPreview";
 import { formatTime } from "@/lib/format";
 import { remoteMode } from "@/lib/spatialNav";
 import { cn } from "@/lib/utils";
@@ -38,23 +40,61 @@ export function BarButton({
   );
 }
 
+// Quick presses of ±10 s add up and go as one jump (the Mac/Windows app may
+// have to restart its stream for each one).
+const SKIP_STEP = 10;
+const SKIP_GATHER_MS = 400;
+
+/** ±10 s with the "10" inside the arrow, and the total shown while presses add up. */
+function SkipButton({ direction, onSkip }: { direction: -1 | 1; onSkip: (delta: number) => void }) {
+  const [total, setTotal] = useState(0);
+  const timer = useRef<number | undefined>(undefined);
+  const totalRef = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  function press() {
+    totalRef.current += direction * SKIP_STEP;
+    setTotal(totalRef.current);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      onSkip(totalRef.current);
+      totalRef.current = 0;
+      window.setTimeout(() => setTotal(0), 500);
+    }, SKIP_GATHER_MS);
+  }
+  const Icon = direction < 0 ? RotateCcw : RotateCw;
+  return (
+    <BarButton label={direction < 0 ? t("Atrasar 10 segundos") : t("Adelantar 10 segundos")} onClick={press} className="relative">
+      <span className="relative flex size-7 items-center justify-center">
+        <Icon className="!size-7" strokeWidth={1.6} />
+        <span className="absolute inset-0 flex items-center justify-center pt-px text-[9px] font-bold leading-none">10</span>
+      </span>
+      {total !== 0 && (
+        <span className="pointer-events-none absolute bottom-full mb-1 whitespace-nowrap rounded-md bg-black/85 px-2 py-0.5 text-sm font-semibold tabular-nums text-white shadow">
+          {total > 0 ? `+${total}` : total} s
+        </span>
+      )}
+    </BarButton>
+  );
+}
+
 interface ControlBarProps {
   playback: Playback;
   visible: boolean;
   onTogglePlay: () => void;
   onSeek: (seconds: number) => void;
-  onSkip: (delta: number) => void;
   onVolume: (volume: number) => void;
   onToggleMute: () => void;
   /** Buttons on the right: language, subtitles, cast, fullscreen. */
   right: ReactNode;
+  /** Where the picture above the bar comes from (none: just the time). */
+  preview?: PreviewSource | null;
 }
 
 // How long the bar trusts a requested position before showing the real one
 // again (the Mac/Windows app may re-prepare the video from that point).
 const PENDING_MS = 30_000;
 
-export function ControlBar({ playback, visible, onTogglePlay, onSeek, onSkip, onVolume, onToggleMute, right }: ControlBarProps) {
+export function ControlBar({ playback, visible, onTogglePlay, onSeek, onVolume, onToggleMute, right, preview: previewSrc }: ControlBarProps) {
   const { paused, duration, buffered, volume, muted } = playback;
   // Where we asked to go: shown right away instead of waiting for the video.
   const [pending, setPending] = useState<{ to: number; at: number } | null>(null);
@@ -83,6 +123,12 @@ export function ControlBar({ playback, visible, onTogglePlay, onSeek, onSkip, on
   const seekingNow = pending !== null && drag === null;
   const pct = duration ? (currentTime / duration) * 100 : 0;
   const preview = drag ?? hover;
+  // The preview stays mounted once used (the web one keeps its <video>
+  // loaded), showing the last time while hidden.
+  const [previewUsed, setPreviewUsed] = useState(false);
+  const [lastPreview, setLastPreview] = useState(0);
+  if (preview !== null && !previewUsed) setPreviewUsed(true);
+  if (preview !== null && preview !== lastPreview) setLastPreview(preview);
   const previewPct = duration && preview !== null ? Math.min(100, Math.max(0, (preview / duration) * 100)) : 0;
 
   function timeAt(e: ReactPointerEvent<HTMLElement>) {
@@ -118,12 +164,18 @@ export function ControlBar({ playback, visible, onTogglePlay, onSeek, onSkip, on
         onPointerMove={(e) => duration && e.pointerType === "mouse" && setHover(timeAt(e))}
         onPointerLeave={() => setHover(null)}
       >
-        {preview !== null && duration > 0 && (
+        {duration > 0 && (preview !== null || (previewSrc && previewUsed)) && (
           <div
-            className="pointer-events-none absolute bottom-full mb-2 -translate-x-1/2 rounded-md bg-black/85 px-2 py-1 text-xs font-medium tabular-nums text-white shadow"
-            style={{ left: `clamp(1.75rem, ${previewPct}%, calc(100% - 1.75rem))` }}
+            className={cn(
+              "pointer-events-none absolute bottom-full mb-2 flex -translate-x-1/2 flex-col items-center gap-1",
+              preview === null && "invisible",
+            )}
+            style={{ left: `clamp(${previewSrc ? "6.25rem" : "1.75rem"}, ${previewPct}%, calc(100% - ${previewSrc ? "6.25rem" : "1.75rem"}))` }}
           >
-            {formatTime(preview)}
+            {previewSrc && previewUsed && <BarPreview source={previewSrc} time={preview ?? lastPreview} />}
+            <span className="rounded-md bg-black/85 px-2 py-1 text-xs font-medium tabular-nums text-white shadow">
+              {formatTime(preview ?? lastPreview)}
+            </span>
           </div>
         )}
         <div className="absolute inset-x-0 h-1 rounded-full bg-white/20 transition-all group-hover:h-1.5">
@@ -166,12 +218,9 @@ export function ControlBar({ playback, visible, onTogglePlay, onSeek, onSkip, on
         <BarButton label={paused ? t("Reproducir") : t("Pausar")} onClick={onTogglePlay}>
           {paused ? <Play className="fill-current" /> : <Pause className="fill-current" />}
         </BarButton>
-        <BarButton label={t("Atrasar 10 segundos")} onClick={() => onSkip(-10)}>
-          <RotateCcw />
-        </BarButton>
-        <BarButton label={t("Adelantar 10 segundos")} onClick={() => onSkip(10)}>
-          <RotateCw />
-        </BarButton>
+        {/* Through seekTo: the bar shows the new time right away. */}
+        <SkipButton direction={-1} onSkip={(d) => seekTo(currentTime + d)} />
+        <SkipButton direction={1} onSkip={(d) => seekTo(currentTime + d)} />
         {/* Phones use their volume buttons (iOS ignores page volume), and
             with a TV remote the TV sets the volume (the video stays at
             100%): no volume control there. */}

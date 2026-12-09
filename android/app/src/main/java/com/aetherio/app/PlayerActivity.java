@@ -1,9 +1,11 @@
 package com.aetherio.app;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -16,7 +18,9 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
@@ -54,7 +58,10 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Native video player: ExoPlayer with the platform decoders first and ffmpeg
@@ -81,6 +88,33 @@ public class PlayerActivity extends Activity {
     private boolean hasNext = false;
     private boolean backHidesControls = false;
     private Button nextOverlay;
+
+    // --- Dropped connections: pick up again at the same second -----------
+    /** The debrid's server dropped the connection (or sent garbage when it
+     * came back): re-open the file where it was, waiting a bit longer each
+     * time (~30 s in all), within RECONNECT_WINDOW_MS and only once the video
+     * had started. */
+    private static final long[] RECONNECT_DELAYS_MS = {2_000, 4_000, 8_000, 15_000};
+    private static final long RECONNECT_WINDOW_MS = 3 * 60_000;
+    private final List<Long> reconnects = new ArrayList<>();
+    private boolean hasPlayed = false;
+
+    // --- Frame of the video while the bar is moved -----------------------
+    /** One frame every THUMB_STEP_MS; read in the background, kept a while. */
+    private static final long THUMB_STEP_MS = 10_000;
+    private static final int THUMB_CACHE = 60;
+    private final ExecutorService thumbWorker = Executors.newSingleThreadExecutor();
+    private final Map<Long, Bitmap> thumbs = Collections.synchronizedMap(new LinkedHashMap<Long, Bitmap>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Long, Bitmap> eldest) {
+            return size() > THUMB_CACHE;
+        }
+    });
+    private volatile long thumbWanted = -1;
+    private MediaMetadataRetriever retriever; // only touched by thumbWorker
+    private volatile boolean retrieverFailed = false;
+    private String videoUrl;
+    private final Map<String, String> videoHeaders = new HashMap<>();
 
     // --- Subtitles the page downloaded, drawn here with a timing fix -------
     /** One downloaded subtitle file (also listed in ExoPlayer's menu). */
@@ -282,6 +316,8 @@ public class PlayerActivity extends Activity {
         setUpExternalSubtitles();
 
         String url = req.optString("url");
+        videoUrl = url.toLowerCase(Locale.ROOT).contains(".m3u8") ? null : url; // no frames from HLS
+        videoHeaders.putAll(headers);
         MediaItem.Builder item = new MediaItem.Builder().setUri(url).setSubtitleConfigurations(subtitles);
         if (url.toLowerCase(Locale.ROOT).contains(".m3u8")) item.setMimeType(MimeTypes.APPLICATION_M3U8);
 
@@ -302,6 +338,7 @@ public class PlayerActivity extends Activity {
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
+                if (isPlaying) hasPlayed = true;
                 if (!isPlaying) report("progress");
             }
 
@@ -316,6 +353,7 @@ public class PlayerActivity extends Activity {
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
                 if (skipBadData(error)) return;
+                if (reconnect(error)) return;
                 fail(error.getErrorCodeName() + (error.getMessage() != null ? ": " + error.getMessage() : ""));
             }
         });
@@ -356,6 +394,30 @@ public class PlayerActivity extends Activity {
         player.seekTo(at + SKIP_PAST_BAD_DATA_MS);
         player.prepare();
         player.setPlayWhenReady(true);
+        return true;
+    }
+
+    /** Network errors and a "malformed" file mid-episode (what's left of a
+     * dropped connection): open it again at the same second. */
+    private boolean reconnect(PlaybackException error) {
+        if (player == null || !hasPlayed) return false;
+        int code = error.errorCode;
+        boolean connection = (code >= 2000 && code < 3000) || code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+                || code == PlaybackException.ERROR_CODE_TIMEOUT;
+        if (!connection) return false;
+        long now = SystemClock.elapsedRealtime();
+        reconnects.removeIf(t -> now - t > RECONNECT_WINDOW_MS);
+        if (reconnects.size() >= RECONNECT_DELAYS_MS.length) return false;
+        long delay = RECONNECT_DELAYS_MS[reconnects.size()];
+        reconnects.add(now);
+        long at = player.getCurrentPosition();
+        Toast.makeText(this, R.string.reconnecting, Toast.LENGTH_SHORT).show();
+        handler.postDelayed(() -> {
+            if (player == null || isFinishing()) return;
+            player.seekTo(at);
+            player.prepare();
+            player.setPlayWhenReady(true);
+        }, delay);
         return true;
     }
 
@@ -567,7 +629,7 @@ public class PlayerActivity extends Activity {
         int accent;
         try {
             accent = Color.parseColor(hex);
-        } catch (IllegalArgumentException e) {
+        } catch (RuntimeException e) { // bad or empty color
             return;
         }
         float density = getResources().getDisplayMetrics().density;
@@ -611,10 +673,14 @@ public class PlayerActivity extends Activity {
     private void showScrubTime() {
         View bar = view.findViewById(androidx.media3.ui.R.id.exo_progress);
         if (!(bar instanceof TimeBar)) return;
+        // The remote moved the bar 1/20 of the video per press (2.5 min in an
+        // episode): half of that.
+        if (bar instanceof DefaultTimeBar) ((DefaultTimeBar) bar).setKeyCountIncrement(40);
         ((TimeBar) bar).addListener(new TimeBar.OnScrubListener() {
             private void show(long position) {
                 handler.removeCallbacks(hideScrubTime);
                 setScrubTime(position);
+                showThumb(position);
             }
 
             @Override
@@ -629,15 +695,81 @@ public class PlayerActivity extends Activity {
 
             @Override
             public void onScrubStop(@NonNull TimeBar timeBar, long position, boolean canceled) {
-                // Keep it a moment so the jump is seen, then hide.
-                handler.postDelayed(hideScrubTime, 700);
+                // Keep it a moment so the jump (and its frame) is seen, then hide.
+                handler.postDelayed(hideScrubTime, 1500);
             }
         });
     }
 
     private final StringBuilder timeText = new StringBuilder();
     private final java.util.Formatter timeFormat = new java.util.Formatter(timeText, Locale.getDefault());
-    private final Runnable hideScrubTime = () -> findViewById(R.id.scrub_time).setVisibility(View.GONE);
+    private final Runnable hideScrubTime = () -> {
+        findViewById(R.id.scrub_time).setVisibility(View.GONE);
+        findViewById(R.id.scrub_thumb).setVisibility(View.GONE);
+        thumbWanted = -1;
+    };
+
+    /** The frame at `position` above the time: from memory, or read in the
+     * background (the newest request wins; a slow file just shows none). */
+    private void showThumb(long position) {
+        if (videoUrl == null || retrieverFailed) return;
+        long at = Math.max(0, position / THUMB_STEP_MS * THUMB_STEP_MS);
+        Bitmap cached = thumbs.get(at);
+        if (cached != null) {
+            setThumb(cached);
+            return;
+        }
+        thumbWanted = at;
+        thumbWorker.execute(() -> {
+            if (thumbWanted != at) return; // the bar already moved on
+            Bitmap frame = readFrame(at);
+            if (frame == null) return;
+            thumbs.put(at, frame);
+            // Still moving the bar: a nearby frame beats none (the exact
+            // one follows when it's read).
+            handler.post(() -> {
+                if (thumbWanted != -1 && (thumbWanted == at || !thumbShown())) setThumb(frame);
+            });
+        });
+    }
+
+    private boolean thumbShown() {
+        return findViewById(R.id.scrub_thumb).getVisibility() == View.VISIBLE;
+    }
+
+    private void setThumb(Bitmap frame) {
+        ImageView image = findViewById(R.id.scrub_thumb);
+        // Drawn in software: with the video's surface below, some GPUs
+        // (seen on BlueStacks) showed the frame as a black box.
+        image.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        image.setImageBitmap(frame);
+        image.setVisibility(View.VISIBLE);
+    }
+
+    /** On thumbWorker only. */
+    private Bitmap readFrame(long atMs) {
+        try {
+            if (retriever == null) {
+                retriever = new MediaMetadataRetriever();
+                retriever.setDataSource(videoUrl, videoHeaders);
+            }
+            long us = atMs * 1000;
+            Bitmap frame = android.os.Build.VERSION.SDK_INT >= 27
+                    ? retriever.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 270)
+                    : retriever.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (frame != null && frame.getWidth() > 480) {
+                frame = Bitmap.createScaledBitmap(frame, 480, Math.max(1, frame.getHeight() * 480 / frame.getWidth()), true);
+            }
+            // Frames come as RGB_565: same format as everything else on screen.
+            if (frame != null && frame.getConfig() != Bitmap.Config.ARGB_8888) {
+                frame = frame.copy(Bitmap.Config.ARGB_8888, false);
+            }
+            return frame;
+        } catch (Exception | OutOfMemoryError e) {
+            retrieverFailed = true; // this file can't be read that way: don't try again
+            return null;
+        }
+    }
 
     private void setScrubTime(long position) {
         TextView label = findViewById(R.id.scrub_time);
@@ -814,6 +946,15 @@ public class PlayerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        thumbWanted = -1;
+        thumbWorker.execute(() -> {
+            if (retriever == null) return;
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
+            }
+        });
+        thumbWorker.shutdown();
         handler.removeCallbacks(tick);
         handler.removeCallbacks(endWatch);
         handler.removeCallbacks(hideScrubTime);

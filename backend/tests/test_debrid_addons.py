@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from app import addons_service
 from app.crypto import url_hash
-from app.debrid_addons import _decode_comet, current_key, kind, with_key
+from app.debrid_addons import _decode_comet, current_key, kind, supports_key, with_key
 from app.models import Profile, ProfileAddon, User
 
 KEY = "A" * 52
@@ -35,6 +35,23 @@ def test_torrentio_key_added_replaced_and_removed():
 
     assert with_key(updated, "torrentio", None) == "https://torrentio.strem.fun/providers=yts,eztv|sort=quality/manifest.json"
     assert with_key(f"https://torrentio.strem.fun/realdebrid={KEY}/manifest.json", "torrentio", None) == bare
+
+
+def test_peerflix_plain_like_torrentio_encrypted_left_alone():
+    assert kind("https://addon.peerflix.mov/manifest.json", {"id": "com.keopps.peerflix"}) == "peerflix"
+    assert kind("https://addon.peerflix.mov/language=es-419/manifest.json") == "peerflix"
+
+    plain = "https://addon.peerflix.mov/language=es-419%7Cdebridoptions=nodownloadlinks/manifest.json"
+    keyed = with_key(plain, "peerflix", KEY)
+    assert keyed == f"https://addon.peerflix.mov/language=es-419|debridoptions=nodownloadlinks|realdebrid={KEY}/manifest.json"
+    assert current_key(keyed, "peerflix") == KEY
+    assert with_key(keyed, "peerflix", None) == "https://addon.peerflix.mov/language=es-419|debridoptions=nodownloadlinks/manifest.json"
+
+    # Encrypted by Peerflix's page: can't be read or changed.
+    encrypted = "https://addon.peerflix.mov/enc_BIVe0j6BnJoGUH2Y0PTaK51qds-p/manifest.json"
+    assert not supports_key(encrypted, "peerflix")
+    assert with_key(encrypted, "peerflix", KEY) == encrypted
+    assert current_key(encrypted, "peerflix") is None
 
 
 def _comet_config(url: str) -> dict:

@@ -668,11 +668,16 @@ export const en: Record<string, string> = {
   "Compartir mis addons": "Share my addons",
   "Elige cuáles. Quien abra el enlace (con su cuenta) los instala con un clic, en el mismo orden.": "Pick which ones. Whoever opens the link (with their own account) installs them in one click, in the same order.",
   "Sin tu clave del debrid: usará la de quien lo instale.": "Without your debrid key: it will use the installer's own.",
-  "Su URL lleva una configuración que puede incluir claves o datos tuyos. Inclúyelo solo si sabes que no.": "Its URL carries settings that may include your keys or personal data. Include it only if you know it doesn't.",
+  "No se puede compartir: su URL lleva una configuración que puede incluir tus claves. Quien lo quiera debe instalarlo desde la página del addon.":
+    "Can't be shared: its URL carries settings that may include your keys. Whoever wants it should install it from the addon's own page.",
+  "Su configuración va cifrada: se comparte sin ella ni tu clave. Quien lo instale usará su propia clave.":
+    "Its settings are encrypted: it's shared without them or your key. Whoever installs it will use their own key.",
   "+18: solo se instala en perfiles que lo permitan.": "18+: only installs on profiles that allow it.",
   "Desactivado en este perfil.": "Turned off on this profile.",
   "{n} seleccionados": "{n} selected",
   "Compartir": "Share",
+  // --- player ---
+  "Reconectando…": "Reconnecting…",
   "Enlace copiado": "Link copied",
   "Copiar enlace": "Copy link",
   "Es +18 y este perfil no lo permite.": "It's 18+ and this profile doesn't allow it.",

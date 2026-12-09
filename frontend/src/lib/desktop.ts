@@ -131,14 +131,21 @@ export async function seekpoint(url: string, headers: Headers, ss: number) {
 export function streamUrl(
   url: string,
   headers: Headers,
-  opts: { audio: number; start: number; videoCodec?: string; videoMode?: "copy" | "h264" },
+  opts: { audio: number; start: number; videoCodec?: string; videoMode?: "copy" | "h264"; restart?: number },
 ) {
   return endpoint("/stream", url, headers, {
     a: opts.audio,
     ss: Math.max(0, Math.round(opts.start * 1000) / 1000),
     vm: opts.videoMode ?? "copy",
     ...(opts.videoCodec ? { vc: opts.videoCodec } : {}),
+    // Only makes the URL new, so the player opens it again.
+    ...(opts.restart ? { r: opts.restart } : {}),
   });
+}
+
+/** A small JPEG of the frame at `at` seconds (progress bar preview). */
+export function thumbnailUrl(url: string, headers: Headers, at: number) {
+  return endpoint("/thumb", url, headers, { at: Math.max(0, Math.round(at)) });
 }
 
 export function embeddedSubtitleUrl(url: string, headers: Headers, order: number) {

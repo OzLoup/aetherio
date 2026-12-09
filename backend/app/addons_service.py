@@ -59,11 +59,11 @@ def install_defaults(db: Session, profile: Profile) -> None:
 
 
 def keyed_url(profile: Profile, url: str, manifest: dict | None) -> tuple[str, bool]:
-    """Torrentio/Comet take the account's Real-Debrid key in their URL, so
-    nobody needs their configure page. (url, whether the key was put in)."""
+    """Torrentio/Comet/Peerflix take the account's Real-Debrid key in their
+    URL, so nobody needs their configure page. (url, whether the key was put in)."""
     key = profile.user.realdebrid_key
     addon_kind = debrid_addons.kind(url, manifest)
-    if not key or not addon_kind:
+    if not key or not debrid_addons.supports_key(url, addon_kind):
         return url, False
     return debrid_addons.with_key(url, addon_kind, key), True
 
@@ -116,7 +116,7 @@ def copy_addons(db: Session, source: Profile, target: Profile) -> None:
 
 def apply_debrid_key(db: Session, user, key: str | None) -> int:
     """Set (or remove, with None) the account's Real-Debrid key in every
-    Torrentio/Comet installed on its profiles. Returns how many changed.
+    Torrentio/Comet/Peerflix installed on its profiles. Returns how many changed.
     The cached manifest is kept: only the name and debrid catalogs (hidden
     anyway) differ, and Torrentio refuses requests from servers."""
     changed = 0

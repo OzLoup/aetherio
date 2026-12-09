@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { headerArg, shiftVtt, startMediaServer, streamArgs, summarizeProbe } from "./media-server.mjs";
+import { headerArg, shiftVtt, startMediaServer, streamArgs, summarizeProbe, thumbArgs } from "./media-server.mjs";
+
+test("streamArgs reconnects on dropped connections and 5xx", () => {
+  const args = streamArgs({ url: "https://x/a.mkv" });
+  for (const flag of ["-reconnect", "-reconnect_streamed", "-reconnect_on_network_error", "-rw_timeout"]) assert.ok(args.includes(flag), flag);
+  assert.equal(args[args.indexOf("-reconnect_on_http_error") + 1], "5xx");
+});
+
+test("thumbArgs: one small JPEG of the keyframe at `at`, web sources only", () => {
+  const args = thumbArgs({ url: "https://x/a.mkv", headers: { Referer: "https://y" }, at: 61 });
+  const i = args.indexOf("-i");
+  assert.ok(args.indexOf("-ss") < i && args[args.indexOf("-ss") + 1] === "61");
+  assert.ok(args.includes("-protocol_whitelist"));
+  assert.deepEqual(args.slice(args.indexOf("-frames:v"), args.indexOf("-frames:v") + 2), ["-frames:v", "1"]);
+  assert.equal(args.at(-1), "pipe:1");
+  assert.ok(!thumbArgs({ url: "https://x/a.mkv", at: 0 }).includes("-ss"));
+});
 
 test("streamArgs copies video, converts the chosen audio to AAC and seeks before -i", () => {
   const args = streamArgs({ url: "https://x/a.mkv", audio: 1, start: 120, videoCodec: "hevc" });

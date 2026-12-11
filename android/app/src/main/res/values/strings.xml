@@ -22,4 +22,7 @@
     <string name="sync_reset">Restablecer</string>
     <string name="sync_done">Listo</string>
     <string name="reconnecting">Se cortó la conexión. Reconectando…</string>
+    <string name="idle_title">¿Sigues viendo?</string>
+    <string name="idle_message">Si no respondes, guardamos dónde vas y volvemos al inicio en %d s.</string>
+    <string name="idle_keep">Seguir viendo</string>
 </resources>

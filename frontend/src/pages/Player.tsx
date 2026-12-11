@@ -11,6 +11,7 @@ import { useProfiles } from "@/context/ProfileContext";
 import { useAddons } from "@/hooks/useAddons";
 import { useCasting } from "@/hooks/useCasting";
 import { useDesktopSource } from "@/hooks/useDesktopSource";
+import { useIdleExit } from "@/hooks/useIdleExit";
 import { useProgressSaver } from "@/hooks/useProgressSaver";
 import { usePlayerEpisodes } from "@/hooks/useNextEpisode";
 import { formatTime } from "@/lib/format";
@@ -630,6 +631,20 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
     duration: remote ? remote.duration : playback.duration,
     paused: remote ? remote.paused : playback.paused,
     enabled: !downloading && !fatal && desk.status !== "probing" && desk.status !== "placeholder",
+  });
+
+  // --- nobody watching: keep the place and go home ---
+  // Paused/ended/error and untouched for 15 min → home. Playing untouched for
+  // 3 h → "¿Sigues viendo?" and home after a minute without an answer.
+  // Not while casting (the TV plays on its own) or waiting for a download.
+  const idle = useIdleExit({
+    enabled: !remote && !downloading,
+    stopped: playback.paused || ended || Boolean(fatal),
+    onExit: () => {
+      videoRef.current?.pause();
+      progressSaver.saveNow();
+      navigate("/", { replace: true });
+    },
   });
 
   // "Continuando desde 23:10 · Empezar de nuevo" for a few seconds.
@@ -1583,6 +1598,19 @@ function PlayerView({ type, id, state }: { type: string; id: string; state: Play
                 {t("Reintentar")}
               </Button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {idle.asking && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/70 p-6" onClick={(e) => e.stopPropagation()}>
+          <div className="flex w-full max-w-sm flex-col items-center gap-4 rounded-2xl border border-white/15 bg-neutral-900/95 p-6 text-center shadow-2xl">
+            <p className="text-xl font-semibold">{t("¿Sigues viendo?")}</p>
+            <p className="text-sm text-white/70">{t("Si no respondes, guardamos dónde vas y volvemos al inicio en {n} s.", { n: idle.secondsLeft ?? 0 })}</p>
+            <Button size="lg" autoFocus onClick={idle.keepWatching}>
+              <Play className="fill-current" />
+              {t("Seguir viendo")}
+            </Button>
           </div>
         </div>
       )}

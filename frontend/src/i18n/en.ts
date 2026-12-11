@@ -678,6 +678,9 @@ export const en: Record<string, string> = {
   "Compartir": "Share",
   // --- player ---
   "Reconectando…": "Reconnecting…",
+  "¿Sigues viendo?": "Still watching?",
+  "Si no respondes, guardamos dónde vas y volvemos al inicio en {n} s.": "If you don't answer, we'll keep your place and go back home in {n} s.",
+  "Seguir viendo": "Keep watching",
   "Enlace copiado": "Link copied",
   "Copiar enlace": "Copy link",
   "Es +18 y este perfil no lo permite.": "It's 18+ and this profile doesn't allow it.",

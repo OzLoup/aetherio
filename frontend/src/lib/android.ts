@@ -51,7 +51,7 @@ export interface NativePlayRequest {
 export interface NativePlayerEvent {
   /** versions = the user asked for another language/quality; next /
    * previous = that episode; episodes = the list of them; subsync = new subtitle timing (message: {"offset", "scale"}). */
-  type: "progress" | "closed" | "error" | "versions" | "next" | "previous" | "episodes" | "subsync";
+  type: "progress" | "closed" | "error" | "versions" | "next" | "previous" | "episodes" | "subsync" | "idle";
   positionMs: number;
   durationMs: number;
   message?: string;

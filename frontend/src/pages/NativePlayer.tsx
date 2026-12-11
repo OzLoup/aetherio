@@ -213,8 +213,15 @@ export function NativePlayer({ type, id, state }: { type: string; id: string; st
           // ignore a malformed message
         }
       } else if (e.type === "error") {
+        // Keep where it was (the player says so even when it fails).
+        void save(e.positionMs, e.durationMs, true);
         setError(e.message ?? null);
         setStatus("error");
+      } else if (e.type === "idle") {
+        // Nobody watching (left paused, or "¿Sigues viendo?" unanswered):
+        // keep the place and go home.
+        setStatus("closed");
+        void save(e.positionMs, e.durationMs, true).finally(() => navigate("/", { replace: true }));
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps

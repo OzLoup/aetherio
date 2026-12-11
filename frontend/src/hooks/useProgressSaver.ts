@@ -19,14 +19,26 @@ const EVERY_MS = 60_000;
  * sparse on purpose, so the database can sleep between saves. */
 export function useProgressSaver({ videoId, ctx, position, duration, paused, enabled }: Options) {
   const latest = useRef({ position, duration, enabled, ctx });
+  // The last real point while enabled: an error screen turns saving off and
+  // leaves the <video> at 0, but where it was still has to be kept.
+  const lastGood = useRef<{ position: number; duration: number } | null>(null);
   useEffect(() => {
     latest.current = { position, duration, enabled, ctx };
+    if (enabled && Number.isFinite(duration) && duration >= 90 && position >= 5) lastGood.current = { position, duration };
   });
   const lastSaved = useRef<number | null>(null);
 
   const save = useCallback(
     (force: boolean) => {
       const { position: p, duration: d, enabled: on, ctx: c } = latest.current;
+      if (!on && force && c && lastGood.current) {
+        // Turned off by an error: save the last good point once.
+        const good = lastGood.current;
+        lastGood.current = null;
+        lastSaved.current = good.position;
+        saveProgress(videoId, c, good.position, good.duration).catch((err) => console.warn("[progress] save failed", err));
+        return;
+      }
       // Live TV has no end (Infinity): nothing to resume.
       if (!on || !c || !Number.isFinite(d) || d < 90 || p < 5) return;
       if (!force && lastSaved.current !== null && Math.abs(p - lastSaved.current) < 15) return;
@@ -50,12 +62,19 @@ export function useProgressSaver({ videoId, ctx, position, duration, paused, ena
     if (paused) save(true);
   }, [paused, save]);
 
+  // Saving just got turned off (error screen): keep where it was.
+  useEffect(() => {
+    if (!enabled) save(true);
+  }, [enabled, save]);
+
   // Leaving the player (in-app navigation) or closing the window/tab.
   useEffect(() => {
     const onHide = () => {
-      const { position: p, duration: d, enabled: on, ctx: c } = latest.current;
+      const { enabled: on, ctx: c } = latest.current;
+      let { position: p, duration: d } = latest.current;
+      if (!on && lastGood.current) ({ position: p, duration: d } = lastGood.current);
       // Live TV has no end (Infinity): nothing to resume.
-      if (!on || !c || !Number.isFinite(d) || d < 90 || p < 5) return;
+      if ((!on && !lastGood.current) || !c || !Number.isFinite(d) || d < 90 || p < 5) return;
       // keepalive: survives the page going away (axios can't do that).
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       const token = getToken();

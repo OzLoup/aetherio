@@ -1,6 +1,8 @@
 package com.aetherio.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.view.MotionEvent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -98,6 +100,25 @@ public class PlayerActivity extends Activity {
     private static final long RECONNECT_WINDOW_MS = 3 * 60_000;
     private final List<Long> reconnects = new ArrayList<>();
     private boolean hasPlayed = false;
+
+    // --- Nobody watching: keep the place and go home ---------------------
+    /** Paused/ended and untouched this long → leave (the page saves and goes home). */
+    private static final long IDLE_STOPPED_MS = 15 * 60_000;
+    /** Playing untouched this long (longer than any movie) → "¿Sigues viendo?"… */
+    private static final long IDLE_PLAYING_MS = 3 * 60 * 60_000;
+    /** …answered within this, or leave. */
+    private static final long IDLE_ASK_MS = 60_000;
+    private long lastInputAt = SystemClock.elapsedRealtime();
+    private AlertDialog idleDialog;
+    private long idleAskedAt = -1;
+
+    private final Runnable idleWatch = new Runnable() {
+        @Override
+        public void run() {
+            checkIdle();
+            handler.postDelayed(this, 1000);
+        }
+    };
 
     // --- Frame of the video while the bar is moved -----------------------
     /** One frame every THUMB_STEP_MS; read in the background, kept a while. */
@@ -371,6 +392,7 @@ public class PlayerActivity extends Activity {
         player.setPlayWhenReady(true);
         handler.postDelayed(tick, PROGRESS_EVERY_MS);
         if (hasNext) handler.postDelayed(endWatch, 1000);
+        handler.postDelayed(idleWatch, 1000);
     }
 
     /** A damaged audio/video packet (common in old XviD/AC3 rips) makes the
@@ -419,6 +441,79 @@ public class PlayerActivity extends Activity {
             player.setPlayWhenReady(true);
         }, delay);
         return true;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        lastInputAt = SystemClock.elapsedRealtime();
+        return super.dispatchTouchEvent(event);
+    }
+
+    private void checkIdle() {
+        if (player == null || isFinishing()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (idleAskedAt >= 0) {
+            // Any key or touch since asking = someone's there.
+            if (lastInputAt > idleAskedAt) {
+                idleAskedAt = -1;
+                if (idleDialog != null && idleDialog.isShowing()) idleDialog.dismiss();
+                return;
+            }
+            long left = IDLE_ASK_MS - (now - idleAskedAt);
+            if (left <= 0) {
+                leaveIdle();
+            } else if (idleDialog != null) {
+                idleDialog.setMessage(getString(R.string.idle_message, (int) Math.ceil(left / 1000.0)));
+            }
+            return;
+        }
+        boolean stopped = player.getPlaybackState() == Player.STATE_ENDED || !player.getPlayWhenReady();
+        long idle = now - lastInputAt;
+        if (stopped && idle >= IDLE_STOPPED_MS) {
+            leaveIdle();
+        } else if (!stopped && idle >= IDLE_PLAYING_MS) {
+            askStillWatching();
+        }
+    }
+
+    private void askStillWatching() {
+        idleAskedAt = SystemClock.elapsedRealtime();
+        idleDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.idle_title)
+                .setMessage(getString(R.string.idle_message, (int) (IDLE_ASK_MS / 1000)))
+                .setPositiveButton(R.string.idle_keep, (d, w) -> {
+                    idleAskedAt = -1;
+                    lastInputAt = SystemClock.elapsedRealtime();
+                })
+                .setOnKeyListener((d, code, event) -> {
+                    lastInputAt = SystemClock.elapsedRealtime();
+                    return false;
+                })
+                .setOnCancelListener(d -> {
+                    idleAskedAt = -1;
+                    lastInputAt = SystemClock.elapsedRealtime();
+                })
+                .create();
+        idleDialog.show();
+        // Readable on a TV and ready for OK on the remote.
+        Button keep = idleDialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (keep != null) {
+            keep.setTextColor(Color.WHITE);
+            keep.setBackground(roundedButton());
+            keep.requestFocus();
+        }
+    }
+
+    /** Nobody there: stop, tell the page (it saves the place and goes home). */
+    private void leaveIdle() {
+        idleAskedAt = -1;
+        if (idleDialog != null && idleDialog.isShowing()) idleDialog.dismiss();
+        player.pause();
+        if (!finishedSent) {
+            finishedSent = true;
+            report("idle");
+        }
+        finish();
     }
 
     // --- Downloaded subtitles: drawing and timing ---------------------------
@@ -664,6 +759,14 @@ public class PlayerActivity extends Activity {
         return g;
     }
 
+    /** Brand-blue rounded button, lighter when focused. */
+    private GradientDrawable roundedButton() {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor("#1E6FC2"));
+        g.setCornerRadius(12 * getResources().getDisplayMetrics().density);
+        return g;
+    }
+
     private static int withAlpha(int color, int alpha) {
         return (color & 0x00FFFFFF) | (alpha << 24);
     }
@@ -823,6 +926,7 @@ public class PlayerActivity extends Activity {
     /** D-pad: with the controls hidden, left/right skip 10 s and OK shows them. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        lastInputAt = SystemClock.elapsedRealtime();
         // Subtitle timing panel open: the remote moves between its buttons;
         // Back closes it (the video keeps playing).
         if (syncPanelOpen()) {
@@ -917,7 +1021,9 @@ public class PlayerActivity extends Activity {
     private void fail(String message) {
         if (!finishedSent) {
             finishedSent = true;
-            PlayerEvents.send("error", player == null ? 0 : player.getCurrentPosition(), 0, message);
+            // Where it was, with the length: the page keeps the place.
+            long duration = player == null ? C.TIME_UNSET : player.getDuration();
+            PlayerEvents.send("error", player == null ? 0 : player.getCurrentPosition(), duration == C.TIME_UNSET ? 0 : duration, message);
         }
         finish();
     }
@@ -955,6 +1061,8 @@ public class PlayerActivity extends Activity {
             }
         });
         thumbWorker.shutdown();
+        handler.removeCallbacks(idleWatch);
+        if (idleDialog != null && idleDialog.isShowing()) idleDialog.dismiss();
         handler.removeCallbacks(tick);
         handler.removeCallbacks(endWatch);
         handler.removeCallbacks(hideScrubTime);

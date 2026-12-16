@@ -100,6 +100,10 @@ public class PlayerActivity extends Activity {
     private static final long RECONNECT_WINDOW_MS = 3 * 60_000;
     private final List<Long> reconnects = new ArrayList<>();
     private boolean hasPlayed = false;
+    private static final long NO_PICTURE_AFTER_MS = 12_000;
+    private boolean hasVideo = false;
+    private boolean framesSeen = false;
+    private long blindPlayMs = 0;
 
     // --- Nobody watching: keep the place and go home ---------------------
     /** Paused/ended and untouched this long → leave (the page saves and goes home). */
@@ -199,10 +203,22 @@ public class PlayerActivity extends Activity {
                 boolean near = duration != C.TIME_UNSET && duration > NEXT_BEFORE_END_MS
                         && duration - player.getCurrentPosition() <= NEXT_BEFORE_END_MS;
                 setOverlay(near || player.getPlaybackState() == Player.STATE_ENDED);
+                // Sound and clock going but not one frame drawn: the box can't
+                // show this video (e.g. Dolby Vision only, AV1). Say so instead
+                // of a black screen.
+                if (player.isPlaying() && hasVideo && !framesSeen) {
+                    blindPlayMs += 1000;
+                    if (blindPlayMs >= NO_PICTURE_AFTER_MS) {
+                        fail(getString(R.string.no_picture));
+                        return;
+                    }
+                }
             }
             handler.postDelayed(this, 1000);
         }
     };
+
+    private Object progressSync;
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -229,6 +245,7 @@ public class PlayerActivity extends Activity {
             fail("Solicitud inválida");
             return;
         }
+        progressSync = ProgressSync.start(this, req);
         title.setText(req.optString("title"));
         // Other files of the same title (another language or quality): the
         // page shows the list and comes back here at the same minute.
@@ -353,14 +370,23 @@ public class PlayerActivity extends Activity {
         player.addListener(new Player.Listener() {
             @Override
             public void onTracksChanged(@NonNull Tracks tracks) {
+                hasVideo = tracks.containsType(C.TRACK_TYPE_VIDEO);
                 pickLatino(tracks);
                 updateActiveSubtitle(tracks);
             }
 
             @Override
+            public void onRenderedFirstFrame() {
+                framesSeen = true;
+            }
+
+            @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 if (isPlaying) hasPlayed = true;
-                if (!isPlaying) report("progress");
+                if (!isPlaying) {
+                    ProgressSync.forceNext();
+                    report("progress");
+                }
             }
 
             @Override
@@ -1077,6 +1103,7 @@ public class PlayerActivity extends Activity {
             player.release();
             player = null;
         }
+        ProgressSync.stop(progressSync);
         super.onDestroy();
     }
 }

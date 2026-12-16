@@ -25,4 +25,5 @@
     <string name="idle_title">¿Sigues viendo?</string>
     <string name="idle_message">Si no respondes, guardamos dónde vas y volvemos al inicio en %d s.</string>
     <string name="idle_keep">Seguir viendo</string>
+    <string name="no_picture">Este equipo no puede mostrar la imagen de esta fuente (suele pasar con Dolby Vision o AV1). Elige otra fuente, por ejemplo 1080p.</string>
 </resources>

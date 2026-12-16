@@ -1,4 +1,4 @@
-import { api } from "./client";
+import { API_BASE_URL, api } from "./client";
 
 /** What a progress row needs to know about the title (drawn without addons). */
 export interface ProgressContext {
@@ -28,21 +28,26 @@ export interface ProgressEntry {
 
 const enc = encodeURIComponent;
 
+/** What saveProgress sends, minus position/duration (the Android player fills those). */
+export function progressBody(ctx: ProgressContext) {
+  return {
+    meta_id: ctx.metaId,
+    type: ctx.type,
+    name: ctx.name,
+    poster: ctx.poster ?? null,
+    season: ctx.season ?? null,
+    episode: ctx.episode ?? null,
+    episode_title: ctx.episodeTitle ?? null,
+  };
+}
+
+/** Absolute URL of a video's progress, for the Android player to save by itself. */
+export function progressUrl(videoId: string) {
+  return `${API_BASE_URL.replace(/\/$/, "")}/progress/video/${enc(videoId)}`;
+}
+
 export async function saveProgress(videoId: string, ctx: ProgressContext, position: number, duration: number) {
-  await api.put(
-    `/progress/video/${enc(videoId)}`,
-    {
-      meta_id: ctx.metaId,
-      type: ctx.type,
-      name: ctx.name,
-      poster: ctx.poster ?? null,
-      season: ctx.season ?? null,
-      episode: ctx.episode ?? null,
-      episode_title: ctx.episodeTitle ?? null,
-      position,
-      duration,
-    },
-  );
+  await api.put(`/progress/video/${enc(videoId)}`, { ...progressBody(ctx), position, duration });
 }
 
 export async function getVideoProgress(videoId: string) {

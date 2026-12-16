@@ -130,13 +130,24 @@ export async function removeDownload(id: number, cancel: boolean) {
   await api.delete(`/debrid/downloads/${id}`, { params: { cancel } });
 }
 
+type StatusReply = { connected: boolean; items: Record<string, TorrentStatus & { download_id: number | null }> };
+
+/** The server takes up to this many per request (big titles have more sources). */
+export const STATUS_BATCH = 300;
+
 /** Progress of these torrents if they're already in the account. */
 export async function torrentsStatus(hashes: string[]) {
-  const { data } = await api.post<{ connected: boolean; items: Record<string, TorrentStatus & { download_id: number | null }> }>(
-    "/debrid/status",
-    { hashes },
+  const unique = [...new Set(hashes)];
+  const batches: string[][] = [];
+  for (let i = 0; i < unique.length; i += STATUS_BATCH) batches.push(unique.slice(i, i + STATUS_BATCH));
+  if (batches.length === 0) batches.push([]);
+  const replies = await Promise.all(
+    batches.map((batch) => api.post<StatusReply>("/debrid/status", { hashes: batch }).then((r) => r.data)),
   );
-  return data;
+  return {
+    connected: replies.every((r) => r.connected),
+    items: Object.assign({}, ...replies.map((r) => r.items)) as StatusReply["items"],
+  };
 }
 
 export function downloadContext(d: Download): ProgressContext {

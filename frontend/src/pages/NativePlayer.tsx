@@ -2,7 +2,8 @@ import { AlertTriangle, ArrowLeft, Check, Gauge, Languages, ListVideo, Loader2, 
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLeaveFlow } from "@/lib/backNav";
-import { saveProgress } from "@/api/progress";
+import { progressBody, progressUrl, saveProgress } from "@/api/progress";
+import { getProfileId, getToken } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { useProfiles } from "@/context/ProfileContext";
 import { useAddons } from "@/hooks/useAddons";
@@ -22,6 +23,8 @@ import { t } from "@/i18n";
 const SUBTITLES_WAIT_MS = 6000;
 // The installed app moves subtitles itself (0.8.0+): send them untouched.
 const nativeSync = android?.supports("subsync") ?? false;
+// The installed app saves the progress itself (1.0.11+): the page doesn't.
+const nativeSaves = android?.supports("selfsave") ?? false;
 
 /** The page's --primary (an oklch color) as #rrggbb, for the native player. */
 function accentHex(): string | undefined {
@@ -86,13 +89,26 @@ export function NativePlayer({ type, id, state }: { type: string; id: string; st
   }
 
   async function save(positionMs: number, durationMs: number, force = false) {
-    if (!progress || durationMs <= 0) return;
+    if (!progress || durationMs <= 0 || nativeSaves) return;
     const position = positionMs / 1000;
     const duration = durationMs / 1000;
     if (duration < placeholderMax(stream) || position < 5) return;
     if (!force && Math.abs(position - lastSaved.current) < 30) return;
     lastSaved.current = position;
     await saveProgress(id, progress, position, duration).catch(() => {});
+  }
+
+  function selfSave() {
+    const token = getToken();
+    if (!progress || !token) return undefined;
+    const profileId = getProfileId();
+    return {
+      url: progressUrl(id),
+      token,
+      profileId: profileId ? String(profileId) : undefined,
+      body: progressBody(progress),
+      minDurationSec: placeholderMax(stream),
+    };
   }
 
   function launch(subtitles: NativeSubtitle[], fromMs: number) {
@@ -118,6 +134,7 @@ export function NativePlayer({ type, id, state }: { type: string; id: string; st
       accentColor: accentHex(),
       // Read now: the player may have changed it since the last launch.
       subtitleSync: nativeSync ? getSubtitleSync(id) : undefined,
+      progressSave: nativeSaves && progress ? selfSave() : undefined,
     });
     setStatus("playing");
   }

@@ -210,6 +210,7 @@ public class MainActivity extends Activity {
         super.onResume();
         web.onResume();
         web.resumeTimers();
+        ProgressSync.flushPending(this);
     }
 
     @Override
@@ -240,7 +241,7 @@ public class MainActivity extends Activity {
          * older installs. subsync = the player fixes subtitle timing itself. */
         @JavascriptInterface
         public String features() {
-            return "[\"subsync\"]";
+            return "[\"subsync\",\"selfsave\"]";
         }
 
         /** Subtitles come as WebVTT text; they go to files so the Intent stays small. */

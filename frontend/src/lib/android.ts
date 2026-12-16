@@ -45,6 +45,15 @@ export interface NativePlayRequest {
   /** Subtitle timing to start with (feature "subsync": the subtitles go
    * as they are and the player moves them). */
   subtitleSync?: { offset: number; scale: number };
+  /** Feature "selfsave" (1.0.11+): the player PUTs the progress itself, so it
+   * is kept even if the TV drops this page. body = the saveProgress fields. */
+  progressSave?: {
+    url: string;
+    token: string;
+    profileId?: string;
+    body: Record<string, unknown>;
+    minDurationSec: number;
+  };
 }
 
 /** Sent by the native player: every ~15 s, on pause, and when closing. */
@@ -85,7 +94,7 @@ export const android = bridge
       isTv: () => bridge.isTv(),
       version: () => bridge.version(),
       /** Whether the installed app has a feature (older installs lack some). */
-      supports: (feature: "subsync") => features().includes(feature),
+      supports: (feature: "subsync" | "selfsave") => features().includes(feature),
       openExternal: async (url: string) => bridge.openExternal(url),
       /** Google login result coming back through aetherio:// (same shape as the Mac app). */
       onAuth: (callback: (payload: { token: string | null; error: string | null }) => void) =>

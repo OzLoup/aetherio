@@ -14,6 +14,8 @@ final class PlayerEvents {
     }
 
     static void send(String type, long positionMs, long durationMs, String message) {
+        // Saved by the player itself too: the page may be gone (low memory).
+        ProgressSync.onEvent(type, positionMs, durationMs);
         Listener l = listener;
         if (l == null) return;
         try {
